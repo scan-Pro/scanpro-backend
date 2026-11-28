@@ -1,5 +1,5 @@
 export interface UpdateProfileDto {
-  name?: string;
+  name: string;
 }
 
 export interface ChangePasswordDto {

@@ -1,7 +1,7 @@
 import bcrypt from 'bcrypt';
 import { UsersRepository } from '../repository/users.repository.js';
 import { UpdateProfileDto, ChangePasswordDto } from '../dto/users.dto.js';
-import { NotFoundError, UnauthorizedError } from '../../../common/errors/app-error.js';
+import { BadRequestError, NotFoundError, UnauthorizedError } from '../../../common/errors/app-error.js';
 import { AuthRepository } from '../../auth/repository/auth.repository.js';
 import { AccountDeletionService } from './account-deletion.service.js';
 
@@ -36,8 +36,12 @@ export class UsersService {
   }
 
   async updateProfile(userId: string, dto: UpdateProfileDto): Promise<UserProfile> {
+    const trimmedName = dto.name.trim();
+    if (trimmedName.length < 2) {
+      throw new BadRequestError('Name must be at least 2 characters', 'INVALID_PROFILE_NAME');
+    }
     const updated = await this.usersRepository.updateProfileIfActive(userId, {
-      name: dto.name?.trim(),
+      name: trimmedName,
     });
     return {
       id: updated.id,
@@ -49,6 +53,10 @@ export class UsersService {
   }
 
   async changePassword(userId: string, dto: ChangePasswordDto): Promise<void> {
+    if (dto.newPassword === dto.currentPassword) {
+      throw new BadRequestError('New password must be different from current password', 'SAME_PASSWORD');
+    }
+
     const user = await this.usersRepository.findActiveById(userId);
     if (!user) {
       throw new NotFoundError('User not found or account is being deleted', 'USER_NOT_ACTIVE');

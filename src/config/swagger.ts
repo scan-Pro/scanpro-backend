@@ -616,8 +616,9 @@ Production-ready REST API for the **ScanPro Document Scanner** ecosystem.
             'application/json': {
               schema: {
                 type: 'object',
+                required: ['name'],
                 properties: {
-                  name: { type: 'string', minLength: 2, example: 'Alex M.' },
+                  name: { type: 'string', minLength: 2, maxLength: 100, example: 'Alex M.' },
                 },
               },
             },
