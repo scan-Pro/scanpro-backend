@@ -1393,6 +1393,51 @@ Production-ready REST API for the **ScanPro Document Scanner** ecosystem.
         responses: { 200: { description: 'App configuration fetched successfully' } },
       },
     },
+    '/reviews': {
+      post: {
+        tags: ['Reviews'],
+        summary: 'Submit mobile app rating and feedback (supports authenticated or guest users)',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['rating'],
+                properties: {
+                  rating: { type: 'integer', minimum: 1, maximum: 5 },
+                  comment: { type: 'string', maxLength: 1000, nullable: true },
+                  category: { type: 'string', enum: ['GENERAL', 'SCANNER', 'OCR', 'SYNC', 'PDF', 'BUG', 'FEATURE'] },
+                  platform: { type: 'string', maxLength: 20, nullable: true },
+                  appVersion: { type: 'string', maxLength: 32, nullable: true },
+                },
+              },
+            },
+          },
+        },
+        responses: { 201: { description: 'Review submitted successfully' } },
+      },
+    },
+    '/reviews/me': {
+      get: {
+        tags: ['Reviews'],
+        summary: 'Fetch latest review submitted by the authenticated user',
+        security: [{ bearerAuth: [] }],
+        responses: { 200: { description: 'Latest review fetched successfully' } },
+      },
+    },
+    '/admin/reviews': {
+      get: {
+        tags: ['Admin'],
+        summary: 'Fetch app reviews summary and filterable user feedback list',
+        parameters: [
+          { name: 'q', in: 'query', schema: { type: 'string' } },
+          { name: 'rating', in: 'query', schema: { type: 'string', enum: ['ALL', '1', '2', '3', '4', '5'] } },
+          { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 200 } },
+        ],
+        responses: { 200: { description: 'App reviews fetched successfully' } },
+      },
+    },
   },
 };
 

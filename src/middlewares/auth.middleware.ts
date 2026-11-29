@@ -38,6 +38,33 @@ export const authenticate = (
   }
 };
 
+export const optionalAuthenticate = (
+  req: AuthenticatedRequest,
+  _res: Response,
+  next: NextFunction,
+): void => {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    next();
+    return;
+  }
+
+  const token = authHeader.split(' ')[1];
+  try {
+    let decoded: { userId: string; email: string };
+    try {
+      decoded = verifyScaniroToken(token, 'access', env.JWT_ACCESS_SECRET);
+    } catch (error) {
+      if (error instanceof jwt.TokenExpiredError) throw error;
+      decoded = verifyLegacyAccessToken(token, env.JWT_ACCESS_SECRET);
+    }
+    req.user = { userId: decoded.userId, email: decoded.email } satisfies JwtPayload;
+  } catch {
+    // Allow guest feedback even if a stale client token fails verification.
+  }
+  next();
+};
+
 /**
  * Route-level rejection for mutations after account deletion has been marked.
  * Mutating repositories additionally lock the user row and re-check lifecycle

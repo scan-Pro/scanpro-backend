@@ -129,6 +129,7 @@ model User {
   folders           Folder[]
   emailOtps         EmailOtp[]
   refreshTokens     RefreshToken[]
+  reviews           AppReview[]
 
   @@map("users")
 }
@@ -311,4 +312,22 @@ model RemoteAppConfig {
   updatedAt                 DateTime @updatedAt @map("updated_at")
 
   @@map("remote_app_configs")
+}
+
+model AppReview {
+  id         String   @id @default(uuid())
+  userId     String?  @map("user_id") @db.VarChar(191)
+  user       User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  rating     Int
+  comment    String?  @db.VarChar(1000)
+  category   String   @default("GENERAL") @db.VarChar(40)
+  platform   String?  @db.VarChar(20)
+  appVersion String?  @map("app_version") @db.VarChar(32)
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  @@index([createdAt], map: "app_reviews_created_at_idx")
+  @@index([rating, createdAt], map: "app_reviews_rating_created_idx")
+  @@index([userId], map: "app_reviews_user_id_idx")
+  @@map("app_reviews")
 }

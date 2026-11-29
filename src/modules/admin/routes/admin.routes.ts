@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { AdminAuthController } from '../controller/admin-auth.controller.js';
 import { AdminController } from '../controller/admin.controller.js';
+import { ReviewsController } from '../../reviews/controller/reviews.controller.js';
+import { listAdminReviewsQuerySchema } from '../../reviews/validation/reviews.validation.js';
 import { requireAdminSession } from '../middleware/admin-auth.middleware.js';
 import { adminLoginRateLimiter } from '../../../middlewares/rate-limit.middleware.js';
 import { validate } from '../../../middlewares/validation.middleware.js';
@@ -19,6 +21,7 @@ import {
 const router = Router();
 const adminAuthController = new AdminAuthController();
 const adminController = new AdminController();
+const reviewsController = new ReviewsController();
 
 router.post(
   '/auth/login',
@@ -96,6 +99,13 @@ router.put(
   requireAdminSession,
   validate(saveRemoteConfigSchema),
   adminController.saveRemoteConfig,
+);
+
+router.get(
+  '/reviews',
+  requireAdminSession,
+  validate(listAdminReviewsQuerySchema),
+  reviewsController.listAdminReviews,
 );
 
 const appConfigRouter = Router();
