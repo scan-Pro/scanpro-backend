@@ -18,8 +18,23 @@ function computeDeltaPct(currentPeriod: number, previousPeriod: number): number 
   return Number((((currentPeriod - previousPeriod) / previousPeriod) * 100).toFixed(1));
 }
 
-function roundTo2(value: number): number {
-  return Number(value.toFixed(2));
+function roundStorageGb(bytes: number): number {
+  if (bytes <= 0) return 0;
+  const gb = bytes / BYTES_PER_GB;
+  return gb >= 0.05 ? Number(gb.toFixed(2)) : Number(gb.toFixed(3));
+}
+
+function addActivityForDay(
+  activeByDay: Map<string, Set<string>>,
+  dayKey: string,
+  actorKey: string,
+): void {
+  let set = activeByDay.get(dayKey);
+  if (!set) {
+    set = new Set<string>();
+    activeByDay.set(dayKey, set);
+  }
+  set.add(actorKey);
 }
 
 export class AdminOverviewService {
@@ -66,8 +81,14 @@ export class AdminOverviewService {
       docsPrev30,
       docPageAgg,
       userTimestamps,
+      recentDocActivity,
+      recentTokenActivity,
       failedAccountDeletions,
+      failedAccountLast30,
+      failedAccountPrev30,
       failedS3Deletions,
+      failedS3Last30,
+      failedS3Prev30,
       storageProbe,
       storageSnapshot,
     ] = await Promise.all([
@@ -83,21 +104,78 @@ export class AdminOverviewService {
       }),
       this.db.document.aggregate({ where: { deletedAt: null }, _sum: { pageCount: true } }),
       this.db.user.findMany({
-        select: { createdAt: true, lastActiveAt: true, updatedAt: true },
+        select: { id: true, createdAt: true, lastActiveAt: true, updatedAt: true },
       }),
+      typeof this.db.document?.findMany === 'function'
+        ? this.db.document.findMany({
+            where: {
+              OR: [
+                { createdAt: { gte: thirtyDaysAgo } },
+                { updatedAt: { gte: thirtyDaysAgo } },
+              ],
+            },
+            select: { userId: true, createdAt: true, updatedAt: true },
+          })
+        : Promise.resolve([]),
+      typeof this.db.refreshToken?.findMany === 'function'
+        ? this.db.refreshToken.findMany({
+            where: { createdAt: { gte: thirtyDaysAgo } },
+            select: { userId: true, createdAt: true },
+          })
+        : Promise.resolve([]),
       this.db.accountDeletionJob.count({
         where: { status: { in: ['FAILED', 'DEAD_LETTER'] } },
       }),
+      this.db.accountDeletionJob.count({
+        where: {
+          status: { in: ['FAILED', 'DEAD_LETTER'] },
+          updatedAt: { gte: thirtyDaysAgo },
+        },
+      }),
+      this.db.accountDeletionJob.count({
+        where: {
+          status: { in: ['FAILED', 'DEAD_LETTER'] },
+          updatedAt: { gte: sixtyDaysAgo, lt: thirtyDaysAgo },
+        },
+      }),
       this.db.pendingDeletion.count({
         where: { status: { in: ['FAILED', 'DEAD_LETTER'] } },
+      }),
+      this.db.pendingDeletion.count({
+        where: {
+          status: { in: ['FAILED', 'DEAD_LETTER'] },
+          updatedAt: { gte: thirtyDaysAgo },
+        },
+      }),
+      this.db.pendingDeletion.count({
+        where: {
+          status: { in: ['FAILED', 'DEAD_LETTER'] },
+          updatedAt: { gte: sixtyDaysAgo, lt: thirtyDaysAgo },
+        },
       }),
       this.probeStorage(),
       this.getStorageSummary(),
     ]);
 
-    const dailyUsers = this.buildDailyUserSeries(now, userTimestamps);
+    const effectiveStorageSnapshot =
+      storageSnapshot ?? (await this.buildDbFallbackStorageSnapshot());
+
+    const dailyUsers = this.buildDailyUserSeries(
+      now,
+      userTimestamps,
+      recentDocActivity,
+      recentTokenActivity,
+    );
     const { totalStorageGb, totalStorageDeltaPct, monthlyStorage } =
-      this.buildStorageMetrics(now, storageSnapshot);
+      this.buildStorageMetrics(now, effectiveStorageSnapshot);
+
+    const failedOpsDeltaPct = computeDeltaPct(
+      failedAccountLast30 + failedS3Last30,
+      failedAccountPrev30 + failedS3Prev30,
+    );
+    const storageRegion = env.AWS_ENDPOINT.toLowerCase().includes('backblazeb2')
+      ? `Backblaze B2 · ${env.AWS_S3_BUCKET}`
+      : `${env.AWS_S3_BUCKET} (${env.AWS_REGION})`;
 
     const serviceHealth: ServiceHealthItemDto[] = [
       {
@@ -119,7 +197,7 @@ export class AdminOverviewService {
       {
         id: 'svc-s3',
         name: 'AWS S3',
-        region: `${env.AWS_S3_BUCKET} (${env.AWS_REGION})`,
+        region: storageRegion,
         status: storageProbe.status,
         latencyMs: storageProbe.latencyMs,
         uptimePercent: storageProbe.status === 'HEALTHY' ? '99.99%' : '95.00%',
@@ -179,6 +257,7 @@ export class AdminOverviewService {
       totalDocsDeltaPct: computeDeltaPct(docsLast30, docsPrev30),
       totalStorageGb,
       totalStorageDeltaPct,
+      failedOpsDeltaPct,
       dailyUsers,
       monthlyStorage,
       serviceHealth,
@@ -186,21 +265,59 @@ export class AdminOverviewService {
     };
   }
 
+  private async buildDbFallbackStorageSnapshot(): Promise<StorageSummarySnapshot | null> {
+    if (typeof this.db.documentPage?.findMany !== 'function') {
+      return null;
+    }
+    const pages = await this.db.documentPage.findMany({
+      where: { sizeBytes: { gt: 0 } },
+      select: { sizeBytes: true, createdAt: true },
+    });
+    let totalBytes = 0;
+    const monthlyBytes = new Map<string, number>();
+    for (const page of pages) {
+      const bytes = Number(page.sizeBytes);
+      totalBytes += bytes;
+      const monthKey = page.createdAt.toISOString().slice(0, 7);
+      monthlyBytes.set(monthKey, (monthlyBytes.get(monthKey) ?? 0) + bytes);
+    }
+    return {
+      totalBytes,
+      objectCount: pages.length,
+      perUserBytes: new Map(),
+      monthlyBytes,
+      collectedAt: new Date(),
+    };
+  }
+
   private buildDailyUserSeries(
     now: Date,
-    users: Array<{ createdAt: Date; lastActiveAt: Date | null; updatedAt: Date }>,
+    users: Array<{ id?: string; createdAt: Date; lastActiveAt: Date | null; updatedAt: Date }>,
+    docActivity: Array<{ userId: string; createdAt: Date; updatedAt: Date }> = [],
+    tokenActivity: Array<{ userId: string; createdAt: Date }> = [],
   ): DailyUserMetricDto[] {
     const newByDay = new Map<string, number>();
-    const activeByDay = new Map<string, number>();
+    const activeByDay = new Map<string, Set<string>>();
 
-    for (const user of users) {
+    users.forEach((user, idx) => {
+      const actorKey = user.id ?? `user_${idx}`;
       const createdDay = user.createdAt.toISOString().slice(0, 10);
       newByDay.set(createdDay, (newByDay.get(createdDay) ?? 0) + 1);
+      addActivityForDay(activeByDay, createdDay, actorKey);
 
       const activeDay = (user.lastActiveAt ?? user.updatedAt)
         .toISOString()
         .slice(0, 10);
-      activeByDay.set(activeDay, (activeByDay.get(activeDay) ?? 0) + 1);
+      addActivityForDay(activeByDay, activeDay, actorKey);
+    });
+
+    for (const doc of docActivity) {
+      addActivityForDay(activeByDay, doc.createdAt.toISOString().slice(0, 10), doc.userId);
+      addActivityForDay(activeByDay, doc.updatedAt.toISOString().slice(0, 10), doc.userId);
+    }
+
+    for (const token of tokenActivity) {
+      addActivityForDay(activeByDay, token.createdAt.toISOString().slice(0, 10), token.userId);
     }
 
     const result: DailyUserMetricDto[] = [];
@@ -214,7 +331,7 @@ export class AdminOverviewService {
       });
       result.push({
         date: label,
-        dau: activeByDay.get(isoDay) ?? 0,
+        dau: activeByDay.get(isoDay)?.size ?? 0,
         newUsers: newByDay.get(isoDay) ?? 0,
       });
     }
@@ -230,7 +347,7 @@ export class AdminOverviewService {
     monthlyStorage: MonthlyStorageMetricDto[];
   } {
     const totalBytes = snapshot?.totalBytes ?? 0;
-    const totalStorageGb = roundTo2(totalBytes / BYTES_PER_GB);
+    const totalStorageGb = roundStorageGb(totalBytes);
 
     const monthKeys: string[] = [];
     for (let offset = 5; offset >= 0; offset -= 1) {
@@ -255,8 +372,9 @@ export class AdminOverviewService {
       );
       return {
         month: label,
-        storageGb: roundTo2(cumulativeBytes / BYTES_PER_GB),
-        deltaGb: roundTo2(deltaBytes / BYTES_PER_GB),
+        year,
+        storageGb: roundStorageGb(cumulativeBytes),
+        deltaGb: roundStorageGb(deltaBytes),
       };
     });
 

@@ -192,6 +192,67 @@ test('AdminOverviewService aggregates KPIs, 30d/6m charts, health probes, and cr
   assert.equal(metrics.serviceHealth.length, 4);
   assert.equal(metrics.serviceHealth.find((s) => s.name === 'AWS S3')?.latencyMs, 42);
   assert.equal(metrics.criticalAlerts.length, 2);
+  assert.equal(metrics.failedOpsDeltaPct, 0);
+  assert.equal(metrics.monthlyStorage[metrics.monthlyStorage.length - 1]?.year, now.getUTCFullYear());
+});
+
+test('AdminOverviewService tracks multi-day distinct DAU, failedOpsDeltaPct, and DB storage fallback', async () => {
+  const now = new Date();
+  const twoDaysAgo = new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000);
+  const fourDaysAgo = new Date(now.getTime() - 4 * 24 * 60 * 60 * 1000);
+  const fortyDaysAgo = new Date(now.getTime() - 40 * 24 * 60 * 60 * 1000);
+  const fmt = (d: Date) =>
+    d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+
+  const mockDb = {
+    $queryRaw: async () => [{ '1': 1 }],
+    user: {
+      count: async () => 1,
+      findMany: async () => [
+        { id: 'u-1', createdAt: fourDaysAgo, lastActiveAt: now, updatedAt: now },
+      ],
+    },
+    document: {
+      count: async () => 2,
+      aggregate: async () => ({ _sum: { pageCount: 8 } }),
+      findMany: async () => [
+        // Two updates on the same day should still count u-1 once for twoDaysAgo
+        { userId: 'u-1', createdAt: twoDaysAgo, updatedAt: twoDaysAgo },
+        { userId: 'u-1', createdAt: twoDaysAgo, updatedAt: now },
+      ],
+    },
+    documentPage: {
+      findMany: async () => [
+        { sizeBytes: BigInt(10 * 1024 * 1024), createdAt: now }, // ~0.01 GB
+      ],
+    },
+    refreshToken: {
+      findMany: async () => [{ userId: 'u-1', createdAt: twoDaysAgo }],
+    },
+    accountDeletionJob: {
+      count: async ({ where }: any) => (where?.updatedAt?.gte && !where?.updatedAt?.lt ? 3 : where?.updatedAt?.lt ? 1 : 3),
+    },
+    pendingDeletion: {
+      count: async ({ where }: any) => (where?.updatedAt?.gte && !where?.updatedAt?.lt ? 1 : where?.updatedAt?.lt ? 1 : 1),
+    },
+  };
+
+  // Force storage summary null so DB fallback kicks in cleanly.
+  const service = new AdminOverviewService(
+    mockDb as any,
+    async () => ({ status: 'HEALTHY', latencyMs: 18 }),
+    async () => null,
+  );
+
+  const metrics = await service.getOverview();
+  const byDate = new Map(metrics.dailyUsers.map((p) => [p.date, p]));
+  assert.equal(byDate.get(fmt(fourDaysAgo))?.dau, 1);
+  assert.equal(byDate.get(fmt(twoDaysAgo))?.dau, 1);
+  assert.equal(byDate.get(fmt(now))?.dau, 1);
+  assert.equal(byDate.get(fmt(fortyDaysAgo)), undefined);
+  assert.equal(metrics.failedOpsDeltaPct, 100); // (3+1)=4 vs prev (1+1)=2 -> +100%
+  assert.ok(metrics.totalStorageGb > 0); // DB fallback computed ~0.01 GB instead of 0
+  assert.equal(metrics.monthlyStorage[5]?.year, now.getUTCFullYear());
 });
 
 test('AdminUsersService lists users cleanly and persists mutations with audit logs', async () => {

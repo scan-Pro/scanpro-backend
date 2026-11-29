@@ -8,6 +8,7 @@ import { AdminConfigService } from '../service/admin-config.service.js';
 import { AdminOperationsService } from '../service/admin-operations.service.js';
 import { AdminOverviewService } from '../service/admin-overview.service.js';
 import { AdminUsersService } from '../service/admin-users.service.js';
+import { UploadsService } from '../../uploads/service/uploads.service.js';
 
 function extractAdminActor(req: Request, res: Response): AdminActor {
   const role = (res.locals.adminRole as AdminRole | undefined) ?? 'SUPER_ADMIN';
@@ -20,11 +21,37 @@ function extractAdminActor(req: Request, res: Response): AdminActor {
   };
 }
 
+const defaultUploadsService = new UploadsService();
+
 export class AdminController {
   constructor(
-    private readonly overviewService: AdminOverviewService = new AdminOverviewService(),
-    private readonly usersService: AdminUsersService = new AdminUsersService(),
-    private readonly operationsService: AdminOperationsService = new AdminOperationsService(),
+    private readonly overviewService: AdminOverviewService = new AdminOverviewService(
+      undefined,
+      () => defaultUploadsService.probeStorageHealth(),
+      async () => {
+        try {
+          return await defaultUploadsService.getCachedStorageSummary();
+        } catch {
+          return null;
+        }
+      },
+    ),
+    private readonly usersService: AdminUsersService = new AdminUsersService(
+      undefined,
+      undefined,
+      async () => {
+        try {
+          return await defaultUploadsService.getCachedStorageSummary();
+        } catch {
+          return null;
+        }
+      },
+    ),
+    private readonly operationsService: AdminOperationsService = new AdminOperationsService(
+      undefined,
+      undefined,
+      defaultUploadsService,
+    ),
     private readonly configService: AdminConfigService = new AdminConfigService(),
     private readonly auditService: AdminAuditService = new AdminAuditService(),
   ) {}

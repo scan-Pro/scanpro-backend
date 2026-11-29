@@ -52,6 +52,7 @@ export interface DailyUserMetricDto {
 
 export interface MonthlyStorageMetricDto {
   month: string;
+  year?: number;
   storageGb: number;
   deltaGb: number;
 }
@@ -83,6 +84,7 @@ export interface DashboardMetricsDto {
   totalDocsDeltaPct: number;
   totalStorageGb: number;
   totalStorageDeltaPct: number;
+  failedOpsDeltaPct: number;
   dailyUsers: DailyUserMetricDto[];
   monthlyStorage: MonthlyStorageMetricDto[];
   serviceHealth: ServiceHealthItemDto[];
