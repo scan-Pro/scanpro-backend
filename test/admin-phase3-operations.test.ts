@@ -219,6 +219,51 @@ test('AdminOperationsService lists and retries account & S3 deletion jobs safely
   assert.equal(s3Jobs[0].status, 'PENDING');
   assert.equal(audits.at(-1).targetType, 'S3_OBJECT');
 
+  // Legacy job with empty bucket/objectKey but valid canonical owned fileUrl resolves cleanly
+  s3Jobs.push({
+    id: '550e8400-e29b-41d4-a716-446655440202',
+    fileUrl: 'https://s3.us-east-005.backblazeb2.com/scaniro-app/pdfs/user-del-1/legacy.pdf',
+    bucket: '',
+    objectKey: '',
+    userId: 'user-del-1',
+    sizeBytes: BigInt(0),
+    attempts: 10,
+    lastError: 'Legacy deletion requires operator inventory reconciliation',
+    status: 'DEAD_LETTER',
+    availableAt: now,
+    claimToken: null,
+    leaseExpiresAt: null,
+    createdAt: now,
+    updatedAt: now,
+  });
+  const legacyRetryRes = await service.retryS3Deletion(s3Jobs[1].id, actor);
+  assert.equal(legacyRetryRes.status, 'RETRYING');
+  assert.equal(s3Jobs[1].bucket, 'scaniro-app');
+  assert.equal(s3Jobs[1].objectKey, 'pdfs/user-del-1/legacy.pdf');
+  assert.equal(s3Jobs[1].status, 'PENDING');
+
+  // Unsafe external URL still rejects cleanly with CLEANUP_TARGET_UNRESOLVED
+  s3Jobs.push({
+    id: '550e8400-e29b-41d4-a716-446655440203',
+    fileUrl: 'https://evil.example.com/scaniro-app/pdfs/user-del-1/foreign.pdf',
+    bucket: '',
+    objectKey: '',
+    userId: 'user-del-1',
+    sizeBytes: BigInt(0),
+    attempts: 10,
+    lastError: 'Unvalidated external URL',
+    status: 'DEAD_LETTER',
+    availableAt: now,
+    claimToken: null,
+    leaseExpiresAt: null,
+    createdAt: now,
+    updatedAt: now,
+  });
+  await assert.rejects(
+    service.retryS3Deletion(s3Jobs[2].id, actor),
+    (err: unknown) => err instanceof ConflictError && err.code === 'CLEANUP_TARGET_UNRESOLVED',
+  );
+
   await assert.rejects(
     service.retryS3Deletion('550e8400-e29b-41d4-a716-446655440999', actor),
     (err: unknown) => err instanceof NotFoundError && err.code === 'CLEANUP_JOB_NOT_FOUND',

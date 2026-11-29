@@ -221,12 +221,6 @@ export class AdminOperationsService {
       if (!job) {
         throw new NotFoundError('S3 deletion job not found', 'CLEANUP_JOB_NOT_FOUND');
       }
-      if (!job.bucket || !job.objectKey) {
-        throw new ConflictError(
-          'Cleanup target lacks an exact bucket/key; inventory it before requeueing',
-          'CLEANUP_TARGET_UNRESOLVED',
-        );
-      }
       if (job.status === 'COMPLETED' || job.status === 'PROCESSING') {
         throw new ConflictError(
           'Only queued, failed, or dead-letter jobs can be retried',
@@ -234,10 +228,30 @@ export class AdminOperationsService {
         );
       }
 
+      let resolvedBucket = job.bucket?.trim() || null;
+      let resolvedObjectKey = job.objectKey?.trim() || null;
+      if ((!resolvedBucket || !resolvedObjectKey) && job.fileUrl && job.userId) {
+        try {
+          const target = this.uploadsService.resolveOwnedObjectUrl(job.fileUrl, job.userId);
+          resolvedBucket = target.bucket;
+          resolvedObjectKey = target.key;
+        } catch {
+          // Reject below with CLEANUP_TARGET_UNRESOLVED if fileUrl is not a valid canonical owned URL.
+        }
+      }
+      if (!resolvedBucket || !resolvedObjectKey) {
+        throw new ConflictError(
+          'Cleanup target lacks an exact bucket/key; inventory it before requeueing',
+          'CLEANUP_TARGET_UNRESOLVED',
+        );
+      }
+
       const now = new Date();
       await tx.pendingDeletion.update({
         where: { id: jobId },
         data: {
+          bucket: resolvedBucket,
+          objectKey: resolvedObjectKey,
           status: 'PENDING',
           attempts: 0,
           availableAt: now,
@@ -260,7 +274,7 @@ export class AdminOperationsService {
         },
       });
 
-      const redactedKey = redactStorageKey(job.objectKey, job.fileUrl, job.id);
+      const redactedKey = redactStorageKey(resolvedObjectKey, job.fileUrl, job.id);
       await this.auditService.record(
         {
           actor,
