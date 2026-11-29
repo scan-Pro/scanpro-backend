@@ -2,10 +2,14 @@ import { createApp } from './app.js';
 import { env } from './config/env.js';
 import { prisma } from './config/database.js';
 import { AccountDeletionService } from './modules/users/service/account-deletion.service.js';
+import { DocumentsService } from './modules/documents/service/documents.service.js';
 
 const app = createApp();
 const deletionService = new AccountDeletionService();
+const documentsService = new DocumentsService();
 let workerRunning = false;
+let lastTrashPurgeAt = 0;
+const TRASH_PURGE_INTERVAL_MS = 60 * 60 * 1000;
 
 const runCleanupWorkers = async (): Promise<void> => {
   // Avoid overlapping worker loops inside one process. MySQL SKIP LOCKED and
@@ -15,6 +19,11 @@ const runCleanupWorkers = async (): Promise<void> => {
   try {
     await deletionService.processPendingDeletionBatch(20);
     await deletionService.processAccountDeletionBatch(5);
+    const now = Date.now();
+    if (now - lastTrashPurgeAt >= TRASH_PURGE_INTERVAL_MS) {
+      lastTrashPurgeAt = now;
+      await documentsService.purgeExpiredTrashedDocuments(30, 50);
+    }
   } catch (error) {
     console.error('[StorageCleanup] Worker iteration failed', error);
   } finally {

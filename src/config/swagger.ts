@@ -170,6 +170,7 @@ Production-ready REST API for the **ScanPro Document Scanner** ecosystem.
           pageCount: { type: 'integer', example: 2 },
           isFavorite: { type: 'boolean', example: false },
           syncStatus: { type: 'string', enum: ['PENDING', 'SYNCED', 'FAILED'], example: 'SYNCED' },
+          deletedAt: { type: 'string', format: 'date-time', nullable: true },
           createdAt: { type: 'string', format: 'date-time' },
           updatedAt: { type: 'string', format: 'date-time' },
           pages: {
@@ -250,6 +251,7 @@ Production-ready REST API for the **ScanPro Document Scanner** ecosystem.
           pdfUrl: { type: 'string', nullable: true, example: 'https://s3.amazonaws.com/scanpro/pdfs/contract.pdf' },
           pageCount: { type: 'integer', minimum: 1, default: 1, example: 2 },
           isFavorite: { type: 'boolean', default: false },
+          deletedAt: { type: 'string', format: 'date-time', nullable: true },
           createdAt: { type: 'string', format: 'date-time' },
           updatedAt: { type: 'string', format: 'date-time' },
           pages: {
@@ -890,6 +892,7 @@ Production-ready REST API for the **ScanPro Document Scanner** ecosystem.
           { name: 'q', in: 'query', schema: { type: 'string' }, description: 'Filter by title substring' },
           { name: 'folderId', in: 'query', schema: { type: 'string', format: 'uuid' }, description: 'Filter by specific folder' },
           { name: 'favorite', in: 'query', schema: { type: 'string', enum: ['true', 'false'] }, description: 'Filter favorites only' },
+          { name: 'trashed', in: 'query', schema: { type: 'string', enum: ['true', 'false', 'all'], default: 'false' }, description: 'Filter by Recycle Bin status' },
         ],
         responses: {
           200: {
@@ -1106,6 +1109,59 @@ Production-ready REST API for the **ScanPro Document Scanner** ecosystem.
                 },
               },
             },
+          },
+        },
+      },
+    },
+    '/documents/{id}/trash': {
+      patch: {
+        tags: ['Documents'],
+        summary: 'Move document to 30-day Recycle Bin or restore it',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['isTrashed'],
+                properties: {
+                  isTrashed: { type: 'boolean', example: true },
+                  deletedAt: { type: 'string', format: 'date-time' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: {
+            description: 'Document Recycle Bin status updated',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    success: { type: 'boolean', example: true },
+                    data: { $ref: '#/components/schemas/Document' },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    '/documents/trash': {
+      delete: {
+        tags: ['Documents'],
+        summary: 'Permanently empty all documents in Recycle Bin',
+        security: [{ bearerAuth: [] }],
+        responses: {
+          200: {
+            description: 'Recycle Bin emptied successfully',
           },
         },
       },

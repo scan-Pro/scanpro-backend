@@ -16,7 +16,7 @@ export class FoldersRepository {
   async findUserFolders(userId: string): Promise<(Folder & { _count: { documents: number } })[]> {
     return prisma.folder.findMany({
       where: { userId },
-      include: { _count: { select: { documents: true } } },
+      include: { _count: { select: { documents: { where: { deletedAt: null } } } } },
       orderBy: { name: 'asc' },
     });
   }

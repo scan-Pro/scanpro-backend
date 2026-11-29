@@ -87,6 +87,28 @@ export class DocumentsService {
     return this.documentsRepository.moveToFolder(id, userId, folderId);
   }
 
+  async setTrashStatus(
+    id: string,
+    userId: string,
+    isTrashed: boolean,
+    deletedAt?: string,
+  ): Promise<DocumentWithRelations> {
+    return this.documentsRepository.setTrashStatus(id, userId, isTrashed, deletedAt);
+  }
+
+  async emptyTrash(userId: string): Promise<{ deletedCount: number }> {
+    return this.documentsRepository.emptyTrash(userId, this.resolveOwnedObject);
+  }
+
+  async purgeExpiredTrashedDocuments(retentionDays = 30, limit = 50): Promise<number> {
+    const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
+    return this.documentsRepository.purgeExpiredTrashedDocuments(
+      cutoff,
+      this.resolveOwnedObject,
+      limit,
+    );
+  }
+
   private async assertFolderOwnership(
     folderId: string | null | undefined,
     userId: string

@@ -18,6 +18,7 @@ export interface CreateDocumentDto {
   pageCount?: number;
   isFavorite?: boolean;
   syncStatus?: SyncStatus;
+  deletedAt?: string | null;
   createdAt?: string;
   updatedAt?: string;
   pages?: CreateDocumentPageDto[];
@@ -33,10 +34,13 @@ export interface UpdateDocumentDto {
   pages?: CreateDocumentPageDto[];
 }
 
+export type TrashedQueryFilter = 'true' | 'false' | 'all';
+
 export interface QueryDocumentsDto {
   q?: string;
   folderId?: string;
   isFavorite?: boolean;
+  trashed?: TrashedQueryFilter;
   page?: number;
   limit?: number;
 }

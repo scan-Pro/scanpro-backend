@@ -48,6 +48,7 @@ export class AdminUsersService {
       }),
       this.db.document.groupBy({
         by: ['userId', 'syncStatus'],
+        where: { deletedAt: null },
         _count: { _all: true },
         _sum: { pageCount: true },
       }),

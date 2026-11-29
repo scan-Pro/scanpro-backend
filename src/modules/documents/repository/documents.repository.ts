@@ -206,6 +206,9 @@ export class DocumentsRepository {
               pdfUrl: data.pdfUrl || null,
               pageCount: data.pages ? data.pages.length : (data.pageCount || 1),
               isFavorite: data.isFavorite ?? false,
+              ...(data.deletedAt !== undefined
+                ? { deletedAt: data.deletedAt ? new Date(data.deletedAt) : null }
+                : {}),
               updatedAt: new Date(),
             },
           });
@@ -236,6 +239,7 @@ export class DocumentsRepository {
           pdfUrl: data.pdfUrl || null,
           pageCount: data.pages ? data.pages.length : (data.pageCount || 1),
           isFavorite: data.isFavorite ?? false,
+          ...(data.deletedAt ? { deletedAt: new Date(data.deletedAt) } : {}),
           ...(data.createdAt ? { createdAt: new Date(data.createdAt) } : {}),
           ...(data.updatedAt ? { updatedAt: new Date(data.updatedAt) } : {}),
           pages: data.pages && data.pages.length > 0
@@ -260,8 +264,16 @@ export class DocumentsRepository {
     userId: string,
     filters?: QueryDocumentsDto
   ): Promise<{ documents: DocumentWithRelations[]; totalCount: number }> {
+    const trashedFilter =
+      filters?.trashed === 'true'
+        ? { deletedAt: { not: null } }
+        : filters?.trashed === 'all'
+          ? {}
+          : { deletedAt: null };
+
     const where = {
       userId,
+      ...trashedFilter,
       ...(filters?.folderId ? { folderId: filters.folderId } : {}),
       ...(filters?.isFavorite !== undefined ? { isFavorite: filters.isFavorite } : {}),
       ...(filters?.q ? { title: { contains: filters.q } } : {}),
@@ -394,5 +406,119 @@ export class DocumentsRepository {
       if (count === 0) throw new NotFoundError('Document not found', 'DOCUMENT_NOT_FOUND');
       return tx.document.findFirstOrThrow({ where: { id, userId }, include: documentIncludeFull });
     });
+  }
+
+  async setTrashStatus(
+    id: string,
+    userId: string,
+    isTrashed: boolean,
+    deletedAt?: string,
+  ): Promise<DocumentWithRelations> {
+    return this.db.$transaction(async (tx) => {
+      await assertUserActive(tx, userId);
+      await this.assertNotTombstoned(tx, userId, id);
+      const nextDeletedAt = isTrashed
+        ? (deletedAt ? new Date(deletedAt) : new Date())
+        : null;
+      const { count } = await tx.document.updateMany({
+        where: { id, userId },
+        data: { deletedAt: nextDeletedAt, updatedAt: new Date() },
+      });
+      if (count === 0) throw new NotFoundError('Document not found', 'DOCUMENT_NOT_FOUND');
+      return tx.document.findFirstOrThrow({ where: { id, userId }, include: documentIncludeFull });
+    });
+  }
+
+  async emptyTrash(
+    userId: string,
+    resolveObjectUrl: ResolveOwnedObjectUrl,
+  ): Promise<{ deletedCount: number }> {
+    return this.db.$transaction(async (tx) => {
+      await assertUserActive(tx, userId);
+      const trashedDocs = await tx.document.findMany({
+        where: { userId, deletedAt: { not: null } },
+        include: documentIncludeFull,
+      });
+      if (trashedDocs.length === 0) {
+        return { deletedCount: 0 };
+      }
+
+      for (const document of trashedDocs) {
+        await tx.documentTombstone.upsert({
+          where: { userId_documentId: { userId, documentId: document.id } },
+          create: { userId, documentId: document.id },
+          update: {},
+        });
+        const urls = this.collectDocumentHttpUrls(document);
+        await this.enqueuePendingDeletionsForUrls(
+          tx,
+          document.id,
+          userId,
+          urls,
+          resolveObjectUrl,
+        );
+      }
+
+      const ids = trashedDocs.map((doc) => doc.id);
+      const deleted = await tx.document.deleteMany({
+        where: { userId, id: { in: ids } },
+      });
+      return { deletedCount: deleted.count };
+    });
+  }
+
+  async purgeExpiredTrashedDocuments(
+    cutoffDate: Date,
+    resolveObjectUrl: ResolveOwnedObjectUrl,
+    limit = 50,
+  ): Promise<number> {
+    const candidates = await this.db.document.findMany({
+      where: {
+        deletedAt: { lte: cutoffDate },
+      },
+      select: { id: true, userId: true },
+      orderBy: { deletedAt: 'asc' },
+      take: limit,
+    });
+
+    let purgedCount = 0;
+    for (const candidate of candidates) {
+      const deleted = await this.db.$transaction(async (tx) => {
+        const document = await tx.document.findFirst({
+          where: {
+            id: candidate.id,
+            userId: candidate.userId,
+            deletedAt: { lte: cutoffDate },
+          },
+          include: documentIncludeFull,
+        });
+        if (!document) return false;
+
+        await tx.documentTombstone.upsert({
+          where: {
+            userId_documentId: { userId: document.userId, documentId: document.id },
+          },
+          create: { userId: document.userId, documentId: document.id },
+          update: {},
+        });
+
+        const urls = this.collectDocumentHttpUrls(document);
+        await this.enqueuePendingDeletionsForUrls(
+          tx,
+          document.id,
+          document.userId,
+          urls,
+          resolveObjectUrl,
+        );
+
+        const result = await tx.document.deleteMany({
+          where: { id: document.id, userId: document.userId },
+        });
+        return result.count === 1;
+      });
+      if (deleted) purgedCount += 1;
+    }
+
+    return purgedCount;
   }
 }

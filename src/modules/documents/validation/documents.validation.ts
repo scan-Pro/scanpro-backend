@@ -11,6 +11,10 @@ export const createDocumentPageSchema = z.object({
   rotation: z.number().int().optional().default(0),
 });
 
+const isoTimestampSchema = z
+  .string()
+  .refine((val) => !Number.isNaN(Date.parse(val)), 'Invalid ISO timestamp format');
+
 export const createDocumentSchema = z.object({
   body: z.object({
     id: z.string().uuid('Invalid document ID format').optional(),
@@ -20,6 +24,7 @@ export const createDocumentSchema = z.object({
     pdfUrl: z.string().optional().nullable(),
     pageCount: z.number().int().min(1).optional().default(1),
     isFavorite: z.boolean().optional().default(false),
+    deletedAt: isoTimestampSchema.optional().nullable(),
     createdAt: z.string().optional(),
     updatedAt: z.string().optional(),
     pages: z.array(createDocumentPageSchema).optional(),
@@ -69,11 +74,22 @@ export const moveFolderSchema = z.object({
   }),
 });
 
+export const trashToggleSchema = z.object({
+  params: z.object({
+    id: z.string().uuid('Invalid document ID format'),
+  }),
+  body: z.object({
+    isTrashed: z.boolean({ required_error: 'isTrashed is required' }),
+    deletedAt: isoTimestampSchema.optional(),
+  }),
+});
+
 export const searchDocumentsSchema = z.object({
   query: z.object({
     q: z.string().optional().default(''),
     folderId: z.string().uuid().optional(),
     favorite: z.enum(['true', 'false']).optional(),
+    trashed: z.enum(['true', 'false', 'all']).optional().default('false'),
     page: z.string().regex(/^\d+$/).transform(Number).optional().default('1'),
     limit: z
       .string()

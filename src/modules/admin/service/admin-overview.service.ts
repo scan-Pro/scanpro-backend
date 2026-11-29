@@ -76,12 +76,12 @@ export class AdminOverviewService {
       this.db.user.count({
         where: { createdAt: { gte: sixtyDaysAgo, lt: thirtyDaysAgo } },
       }),
-      this.db.document.count(),
-      this.db.document.count({ where: { createdAt: { gte: thirtyDaysAgo } } }),
+      this.db.document.count({ where: { deletedAt: null } }),
+      this.db.document.count({ where: { deletedAt: null, createdAt: { gte: thirtyDaysAgo } } }),
       this.db.document.count({
-        where: { createdAt: { gte: sixtyDaysAgo, lt: thirtyDaysAgo } },
+        where: { deletedAt: null, createdAt: { gte: sixtyDaysAgo, lt: thirtyDaysAgo } },
       }),
-      this.db.document.aggregate({ _sum: { pageCount: true } }),
+      this.db.document.aggregate({ where: { deletedAt: null }, _sum: { pageCount: true } }),
       this.db.user.findMany({
         select: { createdAt: true, lastActiveAt: true, updatedAt: true },
       }),
