@@ -144,7 +144,7 @@ export class AuthRepository {
 
       await tx.user.update({
         where: { id: user.id },
-        data: { passwordHash },
+        data: { passwordHash, tokenVersion: { increment: 1 } },
       });
       await tx.refreshToken.deleteMany({ where: { userId: user.id } });
       return true;

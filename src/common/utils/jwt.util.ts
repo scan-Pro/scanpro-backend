@@ -8,6 +8,7 @@ export interface ScaniroJwtPayload extends jwt.JwtPayload {
   userId: string;
   email: string;
   tokenType: JwtTokenType;
+  tv?: number;
   iat: number;
   exp: number;
   jti: string;
@@ -21,9 +22,15 @@ export function signScaniroToken(
   tokenType: JwtTokenType,
   secret: string,
   expiresIn: jwt.SignOptions['expiresIn'],
+  tokenVersion?: number,
 ): string {
   return jwt.sign(
-    { userId, email, tokenType },
+    {
+      userId,
+      email,
+      tokenType,
+      ...(typeof tokenVersion === 'number' ? { tv: tokenVersion } : {}),
+    },
     secret,
     {
       algorithm,
@@ -51,6 +58,7 @@ export function verifyScaniroToken(
     typeof decoded.userId !== 'string' ||
     typeof decoded.email !== 'string' ||
     decoded.tokenType !== tokenType ||
+    (decoded.tv !== undefined && typeof decoded.tv !== 'number') ||
     typeof decoded.iat !== 'number' ||
     typeof decoded.exp !== 'number' ||
     typeof decoded.jti !== 'string' ||

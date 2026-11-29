@@ -168,6 +168,10 @@ export class AdminUsersService {
       const activeSessionsBefore = await tx.refreshToken.count({
         where: { userId, expiresAt: { gt: new Date() } },
       });
+      await tx.user.update({
+        where: { id: userId },
+        data: { tokenVersion: { increment: 1 } },
+      });
       const deleted = await tx.refreshToken.deleteMany({ where: { userId } });
 
       await this.auditService.record(
@@ -229,6 +233,7 @@ export class AdminUsersService {
         data: {
           isSuspended: isSuspending,
           suspensionReason: isSuspending ? reason.trim() : null,
+          ...(isSuspending ? { tokenVersion: { increment: 1 } } : {}),
         },
       });
 

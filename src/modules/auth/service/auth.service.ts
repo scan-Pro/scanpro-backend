@@ -53,6 +53,7 @@ interface AuthUser {
   emailVerified?: boolean;
   lifecycleStatus?: 'ACTIVE' | 'DELETING';
   isSuspended?: boolean;
+  tokenVersion?: number;
 }
 
 interface StoredRefreshSession {
@@ -202,7 +203,11 @@ export class AuthService {
       throw new ForbiddenError('Your account has been suspended', 'ACCOUNT_SUSPENDED');
     }
 
-    const tokens = await this.generateTokens(user.id, user.email);
+    const tokens = await this.generateTokens(
+      user.id,
+      user.email,
+      user.tokenVersion ?? 0,
+    );
 
     return {
       user: {
@@ -285,6 +290,7 @@ export class AuthService {
     const next = this.createTokenPair(
       tokenRecord.user.id,
       tokenRecord.user.email,
+      tokenRecord.user.tokenVersion ?? 0,
     );
     await this.authRepository.rotateRefreshToken({
       oldRecordId: tokenRecord.id,
@@ -308,8 +314,12 @@ export class AuthService {
     }
   }
 
-  private async generateTokens(userId: string, email: string): Promise<AuthTokens> {
-    const tokens = this.createTokenPair(userId, email);
+  private async generateTokens(
+    userId: string,
+    email: string,
+    tokenVersion = 0,
+  ): Promise<AuthTokens> {
+    const tokens = this.createTokenPair(userId, email, tokenVersion);
     await this.authRepository.saveRefreshToken(
       userId,
       tokens.refreshTokenHash,
@@ -344,13 +354,14 @@ export class AuthService {
       : EmailOtpPurpose.PASSWORD_RESET;
   }
 
-  private createTokenPair(userId: string, email: string) {
+  private createTokenPair(userId: string, email: string, tokenVersion = 0) {
     const accessToken = signScaniroToken(
       userId,
       email,
       'access',
       env.JWT_ACCESS_SECRET,
       env.JWT_ACCESS_EXPIRES_IN as jwt.SignOptions['expiresIn'],
+      tokenVersion,
     );
     const refreshToken = signScaniroToken(
       userId,
@@ -358,6 +369,7 @@ export class AuthService {
       'refresh',
       env.JWT_REFRESH_SECRET,
       env.JWT_REFRESH_EXPIRES_IN as jwt.SignOptions['expiresIn'],
+      tokenVersion,
     );
     const expiresAt = new Date(
       Date.now() + ms(env.JWT_REFRESH_EXPIRES_IN as ms.StringValue),

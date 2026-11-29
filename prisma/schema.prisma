@@ -118,6 +118,7 @@ model User {
   lifecycleStatus   UserLifecycleStatus @default(ACTIVE) @map("lifecycle_status")
   isSuspended       Boolean             @default(false) @map("is_suspended")
   suspensionReason  String?             @map("suspension_reason") @db.VarChar(500)
+  tokenVersion      Int                 @default(0) @map("token_version")
   plan              SubscriptionPlan    @default(FREE)
   storageQuotaBytes BigInt              @default(524288000) @map("storage_quota_bytes")
   lastActiveAt      DateTime?           @map("last_active_at")

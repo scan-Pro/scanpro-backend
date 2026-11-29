@@ -44,7 +44,8 @@ const { AdminAuditService } = await import(
   '../src/modules/admin/service/admin-audit.service.js'
 );
 const { AuthService } = await import('../src/modules/auth/service/auth.service.js');
-const { hashRefreshToken, signScaniroToken } = await import(
+const { isSessionTokenVersionValid } = await import('../src/middlewares/auth.middleware.js');
+const { hashRefreshToken, signScaniroToken, verifyScaniroToken } = await import(
   '../src/common/utils/jwt.util.js'
 );
 const { env } = await import('../src/config/env.js');
@@ -244,12 +245,22 @@ test('AdminUsersService lists users cleanly and persists mutations with audit lo
         data,
       }: {
         where: { id: string };
-        data: { isSuspended?: boolean; suspensionReason?: string | null; storageQuotaBytes?: bigint };
+        data: {
+          isSuspended?: boolean;
+          suspensionReason?: string | null;
+          storageQuotaBytes?: bigint;
+          tokenVersion?: { increment?: number };
+        };
       }) => {
-        const target = usersState.find((u) => u.id === where.id)!;
+        const target = usersState.find((u) => u.id === where.id)! as typeof usersState[number] & {
+          tokenVersion?: number;
+        };
         if (data.isSuspended !== undefined) target.isSuspended = data.isSuspended;
         if (data.suspensionReason !== undefined) target.suspensionReason = data.suspensionReason;
         if (data.storageQuotaBytes !== undefined) target.storageQuotaBytes = data.storageQuotaBytes;
+        if (data.tokenVersion?.increment) {
+          target.tokenVersion = (target.tokenVersion ?? 0) + data.tokenVersion.increment;
+        }
         return target;
       },
     },
@@ -305,8 +316,17 @@ test('AdminUsersService lists users cleanly and persists mutations with audit lo
   assert.equal(list[0].activeSessionsCount, 2);
   assert.equal(list[0].lastPlatform, 'iOS');
 
+  const oldTokenClaims = verifyScaniroToken(
+    signScaniroToken(usersState[0].id, usersState[0].email, 'access', env.JWT_ACCESS_SECRET, '15m', 0),
+    'access',
+    env.JWT_ACCESS_SECRET,
+  );
+  assert.equal(isSessionTokenVersionValid(oldTokenClaims.tv, 0), true);
+
   const logoutRes = await service.forceLogoutUser(usersState[0].id, 'Compromised phone', actor);
   assert.equal(logoutRes.revokedSessions, 2);
+  assert.equal((usersState[0] as { tokenVersion?: number }).tokenVersion, 1);
+  assert.equal(isSessionTokenVersionValid(oldTokenClaims.tv, 1), false);
   assert.equal(audits.at(-1).action, 'FORCE_LOGOUT');
 
   refreshTokens.push({ id: 'rt-3', userId: usersState[0].id });
@@ -317,6 +337,7 @@ test('AdminUsersService lists users cleanly and persists mutations with audit lo
     actor,
   );
   assert.equal(suspendRes.status, 'SUSPENDED');
+  assert.equal((usersState[0] as { tokenVersion?: number }).tokenVersion, 2);
   assert.equal(refreshTokens.length, 0);
   assert.equal(audits.at(-1).action, 'USER_SUSPEND');
 

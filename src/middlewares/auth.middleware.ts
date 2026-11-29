@@ -21,14 +21,18 @@ export const authenticate = (
 
   const token = authHeader.split(' ')[1];
   try {
-    let decoded: { userId: string; email: string };
+    let decoded: { userId: string; email: string; tv?: number };
     try {
       decoded = verifyScaniroToken(token, 'access', env.JWT_ACCESS_SECRET);
     } catch (error) {
       if (error instanceof jwt.TokenExpiredError) throw error;
       decoded = verifyLegacyAccessToken(token, env.JWT_ACCESS_SECRET);
     }
-    req.user = { userId: decoded.userId, email: decoded.email } satisfies JwtPayload;
+    req.user = {
+      userId: decoded.userId,
+      email: decoded.email,
+      ...(typeof decoded.tv === 'number' ? { tokenVersion: decoded.tv } : {}),
+    } satisfies JwtPayload;
     next();
   } catch (error) {
     if (error instanceof jwt.TokenExpiredError) {
@@ -51,18 +55,71 @@ export const optionalAuthenticate = (
 
   const token = authHeader.split(' ')[1];
   try {
-    let decoded: { userId: string; email: string };
+    let decoded: { userId: string; email: string; tv?: number };
     try {
       decoded = verifyScaniroToken(token, 'access', env.JWT_ACCESS_SECRET);
     } catch (error) {
       if (error instanceof jwt.TokenExpiredError) throw error;
       decoded = verifyLegacyAccessToken(token, env.JWT_ACCESS_SECRET);
     }
-    req.user = { userId: decoded.userId, email: decoded.email } satisfies JwtPayload;
+    req.user = {
+      userId: decoded.userId,
+      email: decoded.email,
+      ...(typeof decoded.tv === 'number' ? { tokenVersion: decoded.tv } : {}),
+    } satisfies JwtPayload;
   } catch {
     // Allow guest feedback even if a stale client token fails verification.
   }
   next();
+};
+
+export function isSessionTokenVersionValid(
+  tokenVersionClaim: number | undefined,
+  currentTokenVersion: number,
+): boolean {
+  return (tokenVersionClaim ?? 0) === currentTokenVersion;
+}
+
+/**
+ * Verifies against the database that the authenticated user's session has not
+ * been force-logged-out or suspended (even while a stateless access JWT has remaining TTL).
+ */
+export const requireValidSession = async (
+  req: AuthenticatedRequest,
+  _res: Response,
+  next: NextFunction,
+): Promise<void> => {
+  try {
+    const userId = req.user?.userId;
+    if (!userId) {
+      next(new UnauthorizedError('Authentication is required', 'TOKEN_MISSING'));
+      return;
+    }
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, isSuspended: true, tokenVersion: true },
+    });
+    if (!user) {
+      next(new UnauthorizedError('Session is no longer valid', 'SESSION_REVOKED'));
+      return;
+    }
+    if (user.isSuspended) {
+      next(new ForbiddenError('Your account has been suspended', 'ACCOUNT_SUSPENDED'));
+      return;
+    }
+    if (!isSessionTokenVersionValid(req.user?.tokenVersion, user.tokenVersion)) {
+      next(
+        new UnauthorizedError(
+          'Your session has been revoked. Please sign in again.',
+          'SESSION_REVOKED',
+        ),
+      );
+      return;
+    }
+    next();
+  } catch (error) {
+    next(error);
+  }
 };
 
 /**
@@ -83,9 +140,27 @@ export const requireActiveAccount = async (
     }
     const user = await prisma.user.findUnique({
       where: { id: userId },
-      select: { id: true, lifecycleStatus: true, isSuspended: true },
+      select: {
+        id: true,
+        lifecycleStatus: true,
+        isSuspended: true,
+        tokenVersion: true,
+      },
     });
-    if (!user || user.lifecycleStatus !== 'ACTIVE') {
+    if (!user) {
+      next(new UnauthorizedError('Session is no longer valid', 'SESSION_REVOKED'));
+      return;
+    }
+    if (!isSessionTokenVersionValid(req.user?.tokenVersion, user.tokenVersion)) {
+      next(
+        new UnauthorizedError(
+          'Your session has been revoked. Please sign in again.',
+          'SESSION_REVOKED',
+        ),
+      );
+      return;
+    }
+    if (user.lifecycleStatus !== 'ACTIVE') {
       next(new ConflictError('Account deletion is in progress; mutations are not allowed', 'ACCOUNT_DELETION_IN_PROGRESS'));
       return;
     }

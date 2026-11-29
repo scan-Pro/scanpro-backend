@@ -67,7 +67,10 @@ export class UsersService {
     }
 
     const passwordHash = await bcrypt.hash(dto.newPassword, 10);
-    await this.usersRepository.updateProfileIfActive(userId, { passwordHash });
+    await this.usersRepository.updateProfileIfActive(userId, {
+      passwordHash,
+      bumpTokenVersion: true,
+    });
     await this.authRepository.deleteAllUserRefreshTokens(userId);
   }
 

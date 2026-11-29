@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { DocumentsController } from '../controller/documents.controller.js';
-import { authenticate, requireActiveAccount } from '../../../middlewares/auth.middleware.js';
+import { authenticate, requireActiveAccount, requireValidSession } from '../../../middlewares/auth.middleware.js';
 import { validate } from '../../../middlewares/validation.middleware.js';
 import {
   createDocumentSchema,
@@ -14,7 +14,7 @@ import {
 const router = Router();
 const documentsController = new DocumentsController();
 
-router.use(authenticate);
+router.use(authenticate, requireValidSession);
 
 router.post('/', requireActiveAccount, validate(createDocumentSchema), documentsController.createDocument);
 router.get('/', validate(searchDocumentsSchema), documentsController.getDocuments);

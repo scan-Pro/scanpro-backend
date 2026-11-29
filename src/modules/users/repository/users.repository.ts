@@ -13,11 +13,18 @@ export class UsersRepository {
 
   async updateProfileIfActive(
     id: string,
-    data: { name?: string; passwordHash?: string },
+    data: { name?: string; passwordHash?: string; bumpTokenVersion?: boolean },
   ): Promise<User> {
     return prisma.$transaction(async (tx) => {
       await assertUserActive(tx, id);
-      return tx.user.update({ where: { id }, data });
+      return tx.user.update({
+        where: { id },
+        data: {
+          ...(data.name !== undefined ? { name: data.name } : {}),
+          ...(data.passwordHash !== undefined ? { passwordHash: data.passwordHash } : {}),
+          ...(data.bumpTokenVersion ? { tokenVersion: { increment: 1 } } : {}),
+        },
+      });
     });
   }
 }

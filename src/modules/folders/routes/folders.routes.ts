@@ -1,13 +1,13 @@
 import { Router } from 'express';
 import { FoldersController } from '../controller/folders.controller.js';
-import { authenticate, requireActiveAccount } from '../../../middlewares/auth.middleware.js';
+import { authenticate, requireActiveAccount, requireValidSession } from '../../../middlewares/auth.middleware.js';
 import { validate } from '../../../middlewares/validation.middleware.js';
 import { createFolderSchema, updateFolderSchema, folderIdParamSchema } from '../validation/folders.validation.js';
 
 const router = Router();
 const foldersController = new FoldersController();
 
-router.use(authenticate);
+router.use(authenticate, requireValidSession);
 
 router.post('/', requireActiveAccount, validate(createFolderSchema), foldersController.createFolder);
 router.get('/', foldersController.getFolders);
