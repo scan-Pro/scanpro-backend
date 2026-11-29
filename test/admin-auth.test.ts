@@ -2,12 +2,28 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
-import { env } from '../src/config/env.js';
-import { UnauthorizedError } from '../src/common/errors/app-error.js';
-import {
+
+process.env.NODE_ENV ??= 'test';
+process.env.DATABASE_URL ??= 'mysql://test:test@127.0.0.1:3306/scaniro_test';
+process.env.JWT_ACCESS_SECRET ??= 'test-access-secret-that-is-at-least-32-chars';
+process.env.JWT_REFRESH_SECRET ??= 'test-refresh-secret-that-is-at-least-32-chars';
+process.env.OTP_HASH_SECRET ??= 'test-otp-hash-secret-that-is-at-least-32-chars';
+process.env.ADMIN_EMAIL ??= 'admin-test@example.com';
+process.env.ADMIN_PASSWORD ??= 'test-admin-password';
+process.env.AWS_ACCESS_KEY_ID ??= 'test-access-key';
+process.env.AWS_SECRET_ACCESS_KEY ??= 'test-secret-key';
+process.env.SMTP_HOST ??= 'localhost';
+process.env.SMTP_PORT ??= '1025';
+process.env.SMTP_USER ??= 'test@example.com';
+process.env.SMTP_PASSWORD ??= 'test-smtp-password';
+process.env.SMTP_FROM ??= 'test@example.com';
+
+const { env } = await import('../src/config/env.js');
+const { UnauthorizedError } = await import('../src/common/errors/app-error.js');
+const {
   AdminAuthService,
   ADMIN_SESSION_AUDIENCE,
-} from '../src/modules/admin/service/admin-auth.service.js';
+} = await import('../src/modules/admin/service/admin-auth.service.js');
 
 test('admin login issues a separate admin session token', async () => {
   const passwordHash = await bcrypt.hash(env.ADMIN_PASSWORD, 4);

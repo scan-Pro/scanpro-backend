@@ -32,6 +32,8 @@ jobs:
           JWT_ACCESS_SECRET: test-access-secret-that-is-at-least-32-chars
           JWT_REFRESH_SECRET: test-refresh-secret-that-is-at-least-32-chars
           OTP_HASH_SECRET: test-otp-hash-secret-that-is-at-least-32-chars
+          ADMIN_EMAIL: test-admin@example.com
+          ADMIN_PASSWORD: test-admin-password
           AWS_ACCESS_KEY_ID: test-access-key
           AWS_SECRET_ACCESS_KEY: test-secret-key
           AWS_S3_BUCKET: scanpro-test-bucket
