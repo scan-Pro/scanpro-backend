@@ -1152,6 +1152,164 @@ Production-ready REST API for the **ScanPro Document Scanner** ecosystem.
         },
       },
     },
+
+    // 7. Admin Panel
+    '/admin/auth/login': {
+      post: {
+        tags: ['Admin'],
+        summary: 'Sign in with admin credentials (sets HttpOnly session cookie)',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['email', 'password'],
+                properties: {
+                  email: { type: 'string', format: 'email' },
+                  password: { type: 'string', minLength: 1 },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: { description: 'Admin login successful' },
+          401: { description: 'Invalid admin credentials', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+        },
+      },
+    },
+    '/admin/auth/session': {
+      get: {
+        tags: ['Admin'],
+        summary: 'Verify active admin cookie session',
+        responses: {
+          200: { description: 'Active admin session profile' },
+          401: { description: 'Admin session missing or expired', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+        },
+      },
+    },
+    '/admin/auth/logout': {
+      post: {
+        tags: ['Admin'],
+        summary: 'Clear admin session cookie',
+        responses: { 200: { description: 'Admin logged out' } },
+      },
+    },
+    '/admin/overview': {
+      get: {
+        tags: ['Admin'],
+        summary: 'Fetch admin dashboard KPIs, analytics charts, health probes, and critical alerts',
+        responses: {
+          200: { description: 'Overview metrics fetched successfully' },
+          401: { description: 'Admin session required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+        },
+      },
+    },
+    '/admin/users': {
+      get: {
+        tags: ['Admin'],
+        summary: 'List ScanPro users with metadata counts, quota, and session counts',
+        parameters: [
+          { name: 'q', in: 'query', schema: { type: 'string' } },
+          { name: 'status', in: 'query', schema: { type: 'string', enum: ['ALL', 'ACTIVE', 'SUSPENDED', 'PENDING_DELETION'] } },
+          { name: 'plan', in: 'query', schema: { type: 'string', enum: ['ALL', 'FREE', 'PRO'] } },
+        ],
+        responses: {
+          200: { description: 'Admin users list fetched successfully' },
+          401: { description: 'Admin session required', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+        },
+      },
+    },
+    '/admin/users/{userId}/force-logout': {
+      post: {
+        tags: ['Admin'],
+        summary: 'Revoke all active refresh sessions for a user',
+        parameters: [{ name: 'userId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['reason'],
+                properties: { reason: { type: 'string', minLength: 3, maxLength: 500 } },
+              },
+            },
+          },
+        },
+        responses: {
+          200: { description: 'All active sessions revoked' },
+          404: { description: 'User not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+        },
+      },
+    },
+    '/admin/users/{userId}/status': {
+      patch: {
+        tags: ['Admin'],
+        summary: 'Suspend or re-activate a user account',
+        parameters: [{ name: 'userId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['status', 'reason'],
+                properties: {
+                  status: { type: 'string', enum: ['ACTIVE', 'SUSPENDED'] },
+                  reason: { type: 'string', minLength: 3, maxLength: 500 },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: { description: 'User status updated' },
+          409: { description: 'User account is currently deleting', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+        },
+      },
+    },
+    '/admin/users/{userId}/quota': {
+      patch: {
+        tags: ['Admin'],
+        summary: 'Override user cloud storage quota in bytes',
+        parameters: [{ name: 'userId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['storageQuotaBytes', 'reason'],
+                properties: {
+                  storageQuotaBytes: { type: 'integer', minimum: 1048576 },
+                  reason: { type: 'string', minLength: 3, maxLength: 500 },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: { description: 'User storage quota updated' },
+        },
+      },
+    },
+    '/admin/audit-logs': {
+      get: {
+        tags: ['Admin'],
+        summary: 'Fetch immutable admin audit log entries',
+        parameters: [
+          { name: 'q', in: 'query', schema: { type: 'string' } },
+          { name: 'action', in: 'query', schema: { type: 'string' } },
+          { name: 'role', in: 'query', schema: { type: 'string' } },
+          { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 200 } },
+        ],
+        responses: {
+          200: { description: 'Audit logs fetched successfully' },
+        },
+      },
+    },
   },
 };
 

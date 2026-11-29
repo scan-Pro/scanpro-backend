@@ -11,13 +11,13 @@ export class AdminAuthController {
 
   login = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const { email, token } = await this.authService.login(
+      const { id, name, role, email, token } = await this.authService.login(
         req.body.email,
         req.body.password,
       );
       res.cookie(ADMIN_SESSION_COOKIE, token, adminSessionCookieOptions());
       res.setHeader('Cache-Control', 'no-store');
-      ApiResponse.success(res, 'Admin login successful', { email });
+      ApiResponse.success(res, 'Admin login successful', { id, name, role, email });
     } catch (error) {
       next(error);
     }
@@ -26,6 +26,9 @@ export class AdminAuthController {
   session = (_req: Request, res: Response): void => {
     res.setHeader('Cache-Control', 'no-store');
     ApiResponse.success(res, 'Admin session is active', {
+      id: (res.locals.adminId as string | undefined) ?? '',
+      name: (res.locals.adminName as string | undefined) ?? 'Administrator',
+      role: (res.locals.adminRole as string | undefined) ?? 'SUPER_ADMIN',
       email: res.locals.adminEmail as string,
     });
   };

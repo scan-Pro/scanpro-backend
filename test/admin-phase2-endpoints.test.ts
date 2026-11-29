@@ -1,0 +1,421 @@
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { test } from 'node:test';
+import bcrypt from 'bcrypt';
+import type { NextFunction, Request, Response } from 'express';
+
+process.env.NODE_ENV = 'test';
+process.env.DATABASE_URL ??= 'mysql://test:test@127.0.0.1:3306/scaniro_test';
+process.env.JWT_ACCESS_SECRET ??= 'test-access-secret-that-is-at-least-32-chars';
+process.env.JWT_REFRESH_SECRET ??= 'test-refresh-secret-that-is-at-least-32-chars';
+process.env.OTP_HASH_SECRET ??= 'test-otp-hash-secret-that-is-at-least-32-chars';
+process.env.ADMIN_EMAIL ??= 'admin-test@example.com';
+process.env.ADMIN_PASSWORD ??= 'test-admin-password';
+process.env.AWS_ACCESS_KEY_ID ??= 'test-access-key';
+process.env.AWS_SECRET_ACCESS_KEY ??= 'test-secret-key';
+process.env.SMTP_HOST ??= 'localhost';
+process.env.SMTP_PORT ??= '1025';
+process.env.SMTP_USER ??= 'test@example.com';
+process.env.SMTP_PASSWORD ??= 'test-smtp-password';
+process.env.SMTP_FROM ??= 'test@example.com';
+
+const { createApp } = await import('../src/app.js');
+const { validate } = await import('../src/middlewares/validation.middleware.js');
+const {
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+  ValidationError,
+} = await import('../src/common/errors/app-error.js');
+const {
+  forceLogoutUserSchema,
+  listAuditLogsQuerySchema,
+  listUsersQuerySchema,
+  overrideUserQuotaSchema,
+  updateUserStatusSchema,
+} = await import('../src/modules/admin/validation/admin.validation.js');
+const { AdminOverviewService } = await import(
+  '../src/modules/admin/service/admin-overview.service.js'
+);
+const { AdminUsersService } = await import(
+  '../src/modules/admin/service/admin-users.service.js'
+);
+const { AdminAuditService } = await import(
+  '../src/modules/admin/service/admin-audit.service.js'
+);
+const { AuthService } = await import('../src/modules/auth/service/auth.service.js');
+const { hashRefreshToken, signScaniroToken } = await import(
+  '../src/common/utils/jwt.util.js'
+);
+const { env } = await import('../src/config/env.js');
+
+const actor = {
+  id: 'admin-1',
+  name: 'Administrator',
+  email: 'admin@docscaniro.com',
+  role: 'SUPER_ADMIN' as const,
+  ipAddress: '127.0.0.1',
+};
+
+async function runValidate(
+  schema: Parameters<typeof validate>[0],
+  input: { body?: unknown; params?: unknown; query?: unknown },
+): Promise<unknown> {
+  const req = {
+    body: input.body ?? {},
+    params: input.params ?? {},
+    query: input.query ?? {},
+  } as Request;
+  let captured: unknown;
+  await validate(schema)(req, {} as Response, ((err?: unknown) => {
+    captured = err;
+  }) as NextFunction);
+  return captured;
+}
+
+test('admin Zod schemas validate UUIDs, reasons, status enums, quota bounds, and filters', async () => {
+  const validUserId = '550e8400-e29b-41d4-a716-446655440000';
+
+  assert.equal(
+    await runValidate(forceLogoutUserSchema, {
+      params: { userId: validUserId },
+      body: { reason: 'Suspected token theft' },
+    }),
+    undefined,
+  );
+  assert.ok(
+    (await runValidate(forceLogoutUserSchema, {
+      params: { userId: 'not-a-uuid' },
+      body: { reason: 'Suspected token theft' },
+    })) instanceof ValidationError,
+  );
+  assert.ok(
+    (await runValidate(forceLogoutUserSchema, {
+      params: { userId: validUserId },
+      body: { reason: 'no' },
+    })) instanceof ValidationError,
+  );
+
+  assert.equal(
+    await runValidate(updateUserStatusSchema, {
+      params: { userId: validUserId },
+      body: { status: 'SUSPENDED', reason: 'Abuse investigation' },
+    }),
+    undefined,
+  );
+  assert.ok(
+    (await runValidate(updateUserStatusSchema, {
+      params: { userId: validUserId },
+      body: { status: 'DELETED', reason: 'Invalid status' },
+    })) instanceof ValidationError,
+  );
+
+  assert.equal(
+    await runValidate(overrideUserQuotaSchema, {
+      params: { userId: validUserId },
+      body: { storageQuotaBytes: 1024 * 1024 * 1024, reason: 'Support upgrade' },
+    }),
+    undefined,
+  );
+  assert.ok(
+    (await runValidate(overrideUserQuotaSchema, {
+      params: { userId: validUserId },
+      body: { storageQuotaBytes: 100, reason: 'Too small' },
+    })) instanceof ValidationError,
+  );
+
+  assert.equal(
+    await runValidate(listUsersQuerySchema, {
+      query: { q: 'alex', status: 'ACTIVE', plan: 'FREE' },
+    }),
+    undefined,
+  );
+  assert.equal(
+    await runValidate(listAuditLogsQuerySchema, {
+      query: { action: 'FORCE_LOGOUT', role: 'SUPER_ADMIN', limit: '50' },
+    }),
+    undefined,
+  );
+});
+
+test('AdminOverviewService aggregates KPIs, 30d/6m charts, health probes, and critical alerts', async () => {
+  const now = new Date();
+  const fiveDaysAgo = new Date(now.getTime() - 5 * 24 * 60 * 60 * 1000);
+  const fortyDaysAgo = new Date(now.getTime() - 40 * 24 * 60 * 60 * 1000);
+
+  let userCountCall = 0;
+  let docCountCall = 0;
+  const mockDb = {
+    $queryRaw: async () => [{ '1': 1 }],
+    user: {
+      count: async () => [12, 4, 2][userCountCall++],
+      findMany: async () => [
+        { createdAt: fiveDaysAgo, lastActiveAt: now, updatedAt: now },
+        { createdAt: fortyDaysAgo, lastActiveAt: fortyDaysAgo, updatedAt: fortyDaysAgo },
+      ],
+    },
+    document: {
+      count: async () => [50, 15, 10][docCountCall++],
+      aggregate: async () => ({ _sum: { pageCount: 210 } }),
+    },
+    accountDeletionJob: {
+      count: async () => 1,
+    },
+    pendingDeletion: {
+      count: async () => 2,
+    },
+  };
+
+  const monthKey = now.toISOString().slice(0, 7);
+  const service = new AdminOverviewService(
+    mockDb as any,
+    async () => ({ status: 'HEALTHY', latencyMs: 42 }),
+    async () => ({
+      totalBytes: 2 * 1024 * 1024 * 1024,
+      objectCount: 18,
+      perUserBytes: new Map([['u-1', 1024 * 1024 * 1024]]),
+      monthlyBytes: new Map([[monthKey, 1024 * 1024 * 1024]]),
+      collectedAt: now,
+    }),
+  );
+
+  const metrics = await service.getOverview();
+  assert.equal(metrics.totalUsers, 12);
+  assert.equal(metrics.totalUsersDeltaPct, 100);
+  assert.equal(metrics.totalDocuments, 50);
+  assert.equal(metrics.totalPages, 210);
+  assert.equal(metrics.totalDocsDeltaPct, 50);
+  assert.equal(metrics.totalStorageGb, 2);
+  assert.equal(metrics.dailyUsers.length, 30);
+  assert.equal(metrics.monthlyStorage.length, 6);
+  assert.equal(metrics.serviceHealth.length, 4);
+  assert.equal(metrics.serviceHealth.find((s) => s.name === 'AWS S3')?.latencyMs, 42);
+  assert.equal(metrics.criticalAlerts.length, 2);
+});
+
+test('AdminUsersService lists users cleanly and persists mutations with audit logs', async () => {
+  const now = new Date('2026-11-29T10:00:00.000Z');
+  const usersState = [
+    {
+      id: '550e8400-e29b-41d4-a716-446655440001',
+      name: 'Alice',
+      email: 'alice@example.com',
+      lifecycleStatus: 'ACTIVE' as const,
+      isSuspended: false,
+      suspensionReason: null as string | null,
+      plan: 'FREE' as const,
+      storageQuotaBytes: BigInt(524288000),
+      lastActiveAt: now,
+      lastPlatform: 'iOS',
+      lastAppVersion: '2.4.0',
+      createdAt: now,
+      updatedAt: now,
+    },
+    {
+      id: '550e8400-e29b-41d4-a716-446655440002',
+      name: 'Bob',
+      email: 'bob@example.com',
+      lifecycleStatus: 'DELETING' as const,
+      isSuspended: false,
+      suspensionReason: null as string | null,
+      plan: 'PRO' as const,
+      storageQuotaBytes: BigInt(1073741824),
+      lastActiveAt: null,
+      lastPlatform: null,
+      lastAppVersion: null,
+      createdAt: now,
+      updatedAt: now,
+    },
+  ];
+  let refreshTokens = [
+    { id: 'rt-1', userId: usersState[0].id },
+    { id: 'rt-2', userId: usersState[0].id },
+  ];
+  const audits: any[] = [];
+
+  const mockDb = {
+    $transaction: async <T>(fn: (tx: any) => Promise<T>): Promise<T> => fn(mockDb),
+    user: {
+      findMany: async () => usersState,
+      findUnique: async ({ where }: { where: { id: string } }) =>
+        usersState.find((u) => u.id === where.id) ?? null,
+      update: async ({
+        where,
+        data,
+      }: {
+        where: { id: string };
+        data: { isSuspended?: boolean; suspensionReason?: string | null; storageQuotaBytes?: bigint };
+      }) => {
+        const target = usersState.find((u) => u.id === where.id)!;
+        if (data.isSuspended !== undefined) target.isSuspended = data.isSuspended;
+        if (data.suspensionReason !== undefined) target.suspensionReason = data.suspensionReason;
+        if (data.storageQuotaBytes !== undefined) target.storageQuotaBytes = data.storageQuotaBytes;
+        return target;
+      },
+    },
+    document: {
+      groupBy: async () => [
+        { userId: usersState[0].id, syncStatus: 'SYNCED', _count: { _all: 3 }, _sum: { pageCount: 9 } },
+      ],
+    },
+    refreshToken: {
+      groupBy: async () =>
+        refreshTokens.length > 0
+          ? [{ userId: usersState[0].id, _count: { _all: refreshTokens.length } }]
+          : [],
+      count: async ({ where }: { where: { userId: string } }) =>
+        refreshTokens.filter((t) => t.userId === where.userId).length,
+      deleteMany: async ({ where }: { where: { userId: string } }) => {
+        const before = refreshTokens.length;
+        refreshTokens = refreshTokens.filter((t) => t.userId !== where.userId);
+        return { count: before - refreshTokens.length };
+      },
+    },
+    documentPage: {
+      findMany: async () => [],
+    },
+    adminAuditLog: {
+      create: async ({ data }: { data: any }) => {
+        const row = { id: `aud-${audits.length + 1}`, createdAt: now, ...data };
+        audits.push(row);
+        return row;
+      },
+      findMany: async () => audits,
+    },
+  };
+
+  const auditService = new AdminAuditService(mockDb as any);
+  const service = new AdminUsersService(
+    mockDb as any,
+    auditService,
+    async () => ({
+      totalBytes: 4096,
+      objectCount: 1,
+      perUserBytes: new Map([[usersState[0].id, 4096]]),
+      monthlyBytes: new Map(),
+      collectedAt: now,
+    }),
+  );
+
+  const list = await service.listUsers({ q: 'alice' });
+  assert.equal(list.length, 1);
+  assert.equal(list[0].docsCount, 3);
+  assert.equal(list[0].pagesCount, 9);
+  assert.equal(list[0].storageUsedBytes, 4096);
+  assert.equal(list[0].activeSessionsCount, 2);
+  assert.equal(list[0].lastPlatform, 'iOS');
+
+  const logoutRes = await service.forceLogoutUser(usersState[0].id, 'Compromised phone', actor);
+  assert.equal(logoutRes.revokedSessions, 2);
+  assert.equal(audits.at(-1).action, 'FORCE_LOGOUT');
+
+  refreshTokens.push({ id: 'rt-3', userId: usersState[0].id });
+  const suspendRes = await service.updateUserStatus(
+    usersState[0].id,
+    'SUSPENDED',
+    'Policy violation',
+    actor,
+  );
+  assert.equal(suspendRes.status, 'SUSPENDED');
+  assert.equal(refreshTokens.length, 0);
+  assert.equal(audits.at(-1).action, 'USER_SUSPEND');
+
+  const quotaRes = await service.overrideUserQuota(
+    usersState[0].id,
+    1024 * 1024 * 1024,
+    'Approved quota bump',
+    actor,
+  );
+  assert.equal(quotaRes.storageQuotaBytes, 1073741824);
+  assert.equal(audits.at(-1).action, 'QUOTA_UPDATE');
+
+  await assert.rejects(
+    service.updateUserStatus(usersState[1].id, 'SUSPENDED', 'Test deleting guard', actor),
+    (err: unknown) => err instanceof ConflictError && err.code === 'ACCOUNT_DELETION_IN_PROGRESS',
+  );
+
+  await assert.rejects(
+    service.forceLogoutUser('550e8400-e29b-41d4-a716-446655449999', 'Missing user', actor),
+    (err: unknown) => err instanceof NotFoundError && err.code === 'USER_NOT_FOUND',
+  );
+});
+
+test('AuthService blocks suspended users on login and refreshTokens', async () => {
+  const passwordHash = await bcrypt.hash('Password123!', 4);
+  const suspendedUser = {
+    id: 'user-suspended-1',
+    name: 'Suspended User',
+    email: 'suspended@example.com',
+    passwordHash,
+    createdAt: new Date(),
+    emailVerified: true,
+    lifecycleStatus: 'ACTIVE' as const,
+    isSuspended: true,
+  };
+
+  const refreshToken = signScaniroToken(
+    suspendedUser.id,
+    suspendedUser.email,
+    'refresh',
+    env.JWT_REFRESH_SECRET,
+    '1d',
+  );
+
+  const authService = new AuthService({
+    findUserByEmail: async () => suspendedUser,
+    findRefreshToken: async () => ({
+      id: 'rt-susp',
+      userId: suspendedUser.id,
+      tokenHash: hashRefreshToken(refreshToken),
+      expiresAt: new Date(Date.now() + 60_000),
+      user: suspendedUser,
+    }),
+  } as any);
+
+  await assert.rejects(
+    authService.login({ email: suspendedUser.email, password: 'Password123!' }),
+    (err: unknown) => err instanceof ForbiddenError && err.code === 'ACCOUNT_SUSPENDED',
+  );
+
+  await assert.rejects(
+    authService.refreshTokens({ refreshToken }),
+    (err: unknown) => err instanceof ForbiddenError && err.code === 'ACCOUNT_SUSPENDED',
+  );
+});
+
+test('Phase 2 admin HTTP routes reject unauthenticated callers with 401 ADMIN_SESSION_REQUIRED', async () => {
+  const app = createApp();
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== 'string');
+    const baseUrl = `http://127.0.0.1:${address.port}/api/v1/admin`;
+    const sampleUserId = '550e8400-e29b-41d4-a716-446655440000';
+
+    const endpoints: Array<[string, string, unknown?]> = [
+      ['GET', '/overview'],
+      ['GET', '/users'],
+      ['POST', `/users/${sampleUserId}/force-logout`, { reason: 'Audit check' }],
+      ['PATCH', `/users/${sampleUserId}/status`, { status: 'SUSPENDED', reason: 'Audit check' }],
+      ['PATCH', `/users/${sampleUserId}/quota`, { storageQuotaBytes: 104857600, reason: 'Audit check' }],
+      ['GET', '/audit-logs'],
+    ];
+
+    for (const [method, path, body] of endpoints) {
+      const res = await fetch(`${baseUrl}${path}`, {
+        method,
+        headers: body ? { 'Content-Type': 'application/json' } : undefined,
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      const json = (await res.json()) as { error?: { code?: string } };
+      assert.equal(res.status, 401, `${method} ${path} should require admin session`);
+      assert.equal(json.error?.code, 'ADMIN_SESSION_REQUIRED');
+    }
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      server.close((err) => (err ? reject(err) : resolve())),
+    );
+  }
+});

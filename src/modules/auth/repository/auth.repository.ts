@@ -158,6 +158,10 @@ export class AuthRepository {
   ): Promise<RefreshToken> {
     return prisma.$transaction(async (tx) => {
       await assertUserActive(tx, userId);
+      await tx.user.update({
+        where: { id: userId },
+        data: { lastActiveAt: new Date() },
+      });
       return tx.refreshToken.create({
         data: { userId, tokenHash, expiresAt },
       });
@@ -215,6 +219,10 @@ export class AuthRepository {
           userId: data.userId,
           tokenHash: data.oldStoredValue,
         },
+      });
+      await tx.user.update({
+        where: { id: data.userId },
+        data: { lastActiveAt: new Date() },
       });
       if (consumed.count !== 1) {
         throw new UnauthorizedError(

@@ -1,4 +1,4 @@
-import { DeleteObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import crypto from 'crypto';
 import { prisma } from '../../../config/database.js';
@@ -13,9 +13,20 @@ export interface StorageObjectTarget {
   key: string;
 }
 
+export interface StorageSummarySnapshot {
+  totalBytes: number;
+  objectCount: number;
+  perUserBytes: Map<string, number>;
+  monthlyBytes: Map<string, number>;
+  collectedAt: Date;
+}
+
 const allowedFolders = new Set(['documents', 'pages', 'thumbnails', 'pdfs']);
+const STORAGE_SUMMARY_TTL_MS = 60_000;
 
 export class UploadsService {
+  private storageCache: { expiresAt: number; snapshot: StorageSummarySnapshot } | null = null;
+
   constructor(private readonly client: S3Client = s3Client) {}
 
   private publicFileUrl(key: string): string {
@@ -143,5 +154,89 @@ export class UploadsService {
     // S3 DeleteObject is idempotent for a missing key. Intentionally propagate
     // errors so the durable worker can retry instead of falsely marking success.
     await this.client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
+    this.storageCache = null;
+  }
+
+  async probeStorageHealth(): Promise<{ status: 'HEALTHY' | 'DEGRADED' | 'DOWN'; latencyMs: number }> {
+    const start = Date.now();
+    try {
+      await this.client.send(
+        new ListObjectsV2Command({
+          Bucket: env.AWS_S3_BUCKET,
+          MaxKeys: 1,
+        }),
+      );
+      const latencyMs = Date.now() - start;
+      return {
+        status: latencyMs > 2000 ? 'DEGRADED' : 'HEALTHY',
+        latencyMs,
+      };
+    } catch {
+      return {
+        status: 'DOWN',
+        latencyMs: Date.now() - start,
+      };
+    }
+  }
+
+  /**
+   * Lists stored bucket objects across allowed ScanPro prefixes with a short TTL
+   * cache so Admin Overview and Users tables remain responsive without spamming B2.
+   */
+  async getCachedStorageSummary(maxObjects = 10_000): Promise<StorageSummarySnapshot> {
+    if (this.storageCache && Date.now() < this.storageCache.expiresAt) {
+      return this.storageCache.snapshot;
+    }
+
+    const perUserBytes = new Map<string, number>();
+    const monthlyBytes = new Map<string, number>();
+    let totalBytes = 0;
+    let objectCount = 0;
+    let continuationToken: string | undefined;
+
+    do {
+      const remaining = maxObjects - objectCount;
+      if (remaining <= 0) break;
+
+      const page = await this.client.send(
+        new ListObjectsV2Command({
+          Bucket: env.AWS_S3_BUCKET,
+          MaxKeys: Math.min(1000, remaining),
+          ContinuationToken: continuationToken,
+        }),
+      );
+
+      for (const obj of page.Contents ?? []) {
+        const size = obj.Size ?? 0;
+        totalBytes += size;
+        objectCount += 1;
+
+        const key = obj.Key ?? '';
+        const [folder, ownerId] = key.split('/');
+        if (folder && allowedFolders.has(folder) && ownerId) {
+          perUserBytes.set(ownerId, (perUserBytes.get(ownerId) ?? 0) + size);
+        }
+
+        if (obj.LastModified) {
+          const monthKey = obj.LastModified.toISOString().slice(0, 7);
+          monthlyBytes.set(monthKey, (monthlyBytes.get(monthKey) ?? 0) + size);
+        }
+      }
+
+      continuationToken = page.IsTruncated ? page.NextContinuationToken : undefined;
+    } while (continuationToken);
+
+    const snapshot: StorageSummarySnapshot = {
+      totalBytes,
+      objectCount,
+      perUserBytes,
+      monthlyBytes,
+      collectedAt: new Date(),
+    };
+    this.storageCache = {
+      expiresAt: Date.now() + STORAGE_SUMMARY_TTL_MS,
+      snapshot,
+    };
+    return snapshot;
   }
 }

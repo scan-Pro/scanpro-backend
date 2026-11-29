@@ -1,0 +1,114 @@
+import type { AdminAuditAction, AdminRole } from '@prisma/client';
+import type { NextFunction, Request, Response } from 'express';
+import { ApiResponse } from '../../../common/response/api-response.js';
+import type { AdminActor } from '../dto/admin.dto.js';
+import { AdminAuditService } from '../service/admin-audit.service.js';
+import { AdminOverviewService } from '../service/admin-overview.service.js';
+import { AdminUsersService } from '../service/admin-users.service.js';
+
+function extractAdminActor(req: Request, res: Response): AdminActor {
+  const role = (res.locals.adminRole as AdminRole | undefined) ?? 'SUPER_ADMIN';
+  return {
+    id: (res.locals.adminId as string | undefined) ?? 'admin',
+    name: (res.locals.adminName as string | undefined) ?? 'Administrator',
+    email: (res.locals.adminEmail as string | undefined) ?? 'admin',
+    role,
+    ipAddress: req.ip || 'unknown',
+  };
+}
+
+export class AdminController {
+  constructor(
+    private readonly overviewService: AdminOverviewService = new AdminOverviewService(),
+    private readonly usersService: AdminUsersService = new AdminUsersService(),
+    private readonly auditService: AdminAuditService = new AdminAuditService(),
+  ) {}
+
+  getOverview = async (_req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const metrics = await this.overviewService.getOverview();
+      ApiResponse.success(res, 'Admin overview fetched successfully', metrics);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  listUsers = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const q = req.query.q as string | undefined;
+      const status = req.query.status as 'ALL' | 'ACTIVE' | 'SUSPENDED' | 'PENDING_DELETION' | undefined;
+      const plan = req.query.plan as 'ALL' | 'FREE' | 'PRO' | undefined;
+      const users = await this.usersService.listUsers({ q, status, plan });
+      ApiResponse.success(res, 'Admin users fetched successfully', users);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  forceLogoutUser = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const userId = String(req.params.userId);
+      const { reason } = req.body as { reason: string };
+      const result = await this.usersService.forceLogoutUser(
+        userId,
+        reason,
+        extractAdminActor(req, res),
+      );
+      ApiResponse.success(res, 'All active sessions revoked', result);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  updateUserStatus = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const userId = String(req.params.userId);
+      const { status, reason } = req.body as {
+        status: 'ACTIVE' | 'SUSPENDED';
+        reason: string;
+      };
+      const result = await this.usersService.updateUserStatus(
+        userId,
+        status,
+        reason,
+        extractAdminActor(req, res),
+      );
+      ApiResponse.success(res, 'User status updated successfully', result);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  overrideUserQuota = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const userId = String(req.params.userId);
+      const { storageQuotaBytes, reason } = req.body as {
+        storageQuotaBytes: number;
+        reason: string;
+      };
+      const result = await this.usersService.overrideUserQuota(
+        userId,
+        storageQuotaBytes,
+        reason,
+        extractAdminActor(req, res),
+      );
+      ApiResponse.success(res, 'User storage quota updated successfully', result);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  listAuditLogs = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const q = req.query.q as string | undefined;
+      const action = req.query.action as 'ALL' | AdminAuditAction | undefined;
+      const role = req.query.role as 'ALL' | AdminRole | undefined;
+      const rawLimit = req.query.limit;
+      const limit = typeof rawLimit === 'number' ? rawLimit : undefined;
+      const logs = await this.auditService.listAuditLogs({ q, action, role, limit });
+      ApiResponse.success(res, 'Audit logs fetched successfully', logs);
+    } catch (error) {
+      next(error);
+    }
+  };
+}

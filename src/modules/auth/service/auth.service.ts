@@ -52,6 +52,7 @@ interface AuthUser {
   createdAt: Date;
   emailVerified?: boolean;
   lifecycleStatus?: 'ACTIVE' | 'DELETING';
+  isSuspended?: boolean;
 }
 
 interface StoredRefreshSession {
@@ -197,6 +198,10 @@ export class AuthService {
       throw new ForbiddenError('Verify your email before signing in', 'EMAIL_NOT_VERIFIED');
     }
 
+    if (user.isSuspended) {
+      throw new ForbiddenError('Your account has been suspended', 'ACCOUNT_SUSPENDED');
+    }
+
     const tokens = await this.generateTokens(user.id, user.email);
 
     return {
@@ -266,6 +271,10 @@ export class AuthService {
 
     if (tokenRecord.user.lifecycleStatus && tokenRecord.user.lifecycleStatus !== 'ACTIVE') {
       throw new UnauthorizedError('Account is being deleted', 'ACCOUNT_DELETING');
+    }
+
+    if (tokenRecord.user.isSuspended) {
+      throw new ForbiddenError('Your account has been suspended', 'ACCOUNT_SUSPENDED');
     }
 
     if (new Date() >= tokenRecord.expiresAt) {

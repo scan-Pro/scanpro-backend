@@ -47,30 +47,88 @@ enum EmailOtpPurpose {
   PASSWORD_RESET
 }
 
+enum AdminRole {
+  SUPER_ADMIN
+  OPS
+  SUPPORT
+}
+
+enum SubscriptionPlan {
+  FREE
+  PRO
+}
+
+enum AdminAuditAction {
+  FORCE_LOGOUT
+  USER_SUSPEND
+  USER_UNSUSPEND
+  QUOTA_UPDATE
+  CONFIG_UPDATE
+  RETRY_DELETION
+  ORPHAN_CLEANUP
+}
+
+enum AdminAuditTargetType {
+  USER
+  CONFIG
+  ACCOUNT_PURGE
+  S3_OBJECT
+  SYSTEM
+}
+
 model AdminAccount {
-  id           String   @id @default(uuid())
-  email        String   @unique
-  passwordHash String   @map("password_hash") @db.VarChar(191)
-  isActive     Boolean  @default(true) @map("is_active")
-  createdAt    DateTime @default(now()) @map("created_at")
-  updatedAt    DateTime @updatedAt @map("updated_at")
+  id           String    @id @default(uuid())
+  email        String    @unique
+  name         String    @default("Administrator") @db.VarChar(120)
+  role         AdminRole @default(SUPER_ADMIN)
+  passwordHash String    @map("password_hash") @db.VarChar(191)
+  isActive     Boolean   @default(true) @map("is_active")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
 
   @@map("admin_accounts")
 }
 
+model AdminAuditLog {
+  id         String               @id @default(uuid())
+  adminId    String               @map("admin_id") @db.VarChar(191)
+  adminEmail String               @map("admin_email") @db.VarChar(191)
+  adminName  String               @map("admin_name") @db.VarChar(120)
+  adminRole  AdminRole            @default(SUPER_ADMIN) @map("admin_role")
+  action     AdminAuditAction
+  targetId   String               @map("target_id") @db.VarChar(191)
+  targetType AdminAuditTargetType @map("target_type")
+  reason     String               @db.VarChar(500)
+  ipAddress  String               @map("ip_address") @db.VarChar(64)
+  beforeJson Json?                @map("before_json")
+  afterJson  Json?                @map("after_json")
+  createdAt  DateTime             @default(now()) @map("created_at")
+
+  @@index([createdAt], map: "admin_audit_logs_created_at_idx")
+  @@index([action, createdAt], map: "admin_audit_logs_action_created_idx")
+  @@map("admin_audit_logs")
+}
+
 model User {
-  id              String              @id @default(uuid())
-  email           String              @unique
-  passwordHash    String              @map("password_hash")
-  name            String
-  emailVerified   Boolean             @default(true) @map("email_verified")
-  lifecycleStatus UserLifecycleStatus @default(ACTIVE) @map("lifecycle_status")
-  createdAt       DateTime            @default(now()) @map("created_at")
-  updatedAt       DateTime            @updatedAt @map("updated_at")
-  documents       Document[]
-  folders         Folder[]
-  emailOtps       EmailOtp[]
-  refreshTokens   RefreshToken[]
+  id                String              @id @default(uuid())
+  email             String              @unique
+  passwordHash      String              @map("password_hash")
+  name              String
+  emailVerified     Boolean             @default(true) @map("email_verified")
+  lifecycleStatus   UserLifecycleStatus @default(ACTIVE) @map("lifecycle_status")
+  isSuspended       Boolean             @default(false) @map("is_suspended")
+  suspensionReason  String?             @map("suspension_reason") @db.VarChar(500)
+  plan              SubscriptionPlan    @default(FREE)
+  storageQuotaBytes BigInt              @default(524288000) @map("storage_quota_bytes")
+  lastActiveAt      DateTime?           @map("last_active_at")
+  lastPlatform      String?             @map("last_platform") @db.VarChar(20)
+  lastAppVersion    String?             @map("last_app_version") @db.VarChar(32)
+  createdAt         DateTime            @default(now()) @map("created_at")
+  updatedAt         DateTime            @updatedAt @map("updated_at")
+  documents         Document[]
+  folders           Folder[]
+  emailOtps         EmailOtp[]
+  refreshTokens     RefreshToken[]
 
   @@map("users")
 }
@@ -146,6 +204,7 @@ model DocumentPage {
   thumbnailUrl String?    @map("thumbnail_url") @db.VarChar(500)
   filter       FilterType @default(ORIGINAL)
   rotation     Int        @default(0)
+  sizeBytes    BigInt     @default(0) @map("size_bytes")
   createdAt    DateTime   @default(now()) @map("created_at")
 
   @@map("document_pages")
@@ -189,6 +248,7 @@ model PendingDeletion {
   objectKey      String?        @map("object_key") @db.VarChar(500)
   documentId     String?        @map("document_id")
   userId         String         @map("user_id")
+  sizeBytes      BigInt         @default(0) @map("size_bytes")
   attempts       Int            @default(0)
   lastError      String?        @map("last_error") @db.Text
   status         DeletionStatus @default(PENDING)

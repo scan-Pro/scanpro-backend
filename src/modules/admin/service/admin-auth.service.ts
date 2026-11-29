@@ -1,3 +1,4 @@
+import { AdminRole } from '@prisma/client';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import { env } from '../../../config/env.js';
@@ -10,9 +11,19 @@ const ADMIN_SESSION_TTL = '8h';
 type AdminAccount = {
   id: string;
   email: string;
+  name?: string;
+  role?: AdminRole;
   passwordHash: string;
   isActive: boolean;
 };
+
+export interface AdminLoginResult {
+  id: string;
+  name: string;
+  role: AdminRole;
+  email: string;
+  token: string;
+}
 
 export class AdminAuthService {
   private readonly dummyPasswordHash = bcrypt.hash(env.ADMIN_PASSWORD, 12);
@@ -22,7 +33,7 @@ export class AdminAuthService {
       (email) => prisma.adminAccount.findUnique({ where: { email } }),
   ) {}
 
-  async login(email: string, password: string): Promise<{ email: string; token: string }> {
+  async login(email: string, password: string): Promise<AdminLoginResult> {
     const account = await this.findAdmin(email.trim().toLowerCase());
     const passwordHash = account?.passwordHash ?? (await this.dummyPasswordHash);
     const passwordMatches = await bcrypt.compare(password, passwordHash);
@@ -43,7 +54,13 @@ export class AdminAuthService {
       },
     );
 
-    return { email: account.email, token };
+    return {
+      id: account.id,
+      name: account.name ?? 'Administrator',
+      role: account.role ?? 'SUPER_ADMIN',
+      email: account.email,
+      token,
+    };
   }
 }
 

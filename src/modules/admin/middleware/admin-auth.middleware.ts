@@ -74,6 +74,9 @@ export function requireAdminSession(
         return;
       }
 
+      res.locals.adminId = account.id;
+      res.locals.adminName = account.name;
+      res.locals.adminRole = account.role;
       res.locals.adminEmail = account.email;
       next();
     })

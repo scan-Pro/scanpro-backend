@@ -1,6 +1,6 @@
 import { Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
-import { ConflictError, UnauthorizedError } from '../common/errors/app-error.js';
+import { ConflictError, ForbiddenError, UnauthorizedError } from '../common/errors/app-error.js';
 import { AuthenticatedRequest, JwtPayload } from '../common/types/index.js';
 import { env } from '../config/env.js';
 import { prisma } from '../config/database.js';
@@ -54,12 +54,16 @@ export const requireActiveAccount = async (
       next(new UnauthorizedError('Authentication is required', 'TOKEN_MISSING'));
       return;
     }
-    const user = await prisma.user.findFirst({
-      where: { id: userId, lifecycleStatus: 'ACTIVE' },
-      select: { id: true },
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, lifecycleStatus: true, isSuspended: true },
     });
-    if (!user) {
+    if (!user || user.lifecycleStatus !== 'ACTIVE') {
       next(new ConflictError('Account deletion is in progress; mutations are not allowed', 'ACCOUNT_DELETION_IN_PROGRESS'));
+      return;
+    }
+    if (user.isSuspended) {
+      next(new ForbiddenError('Your account has been suspended', 'ACCOUNT_SUSPENDED'));
       return;
     }
     next();
