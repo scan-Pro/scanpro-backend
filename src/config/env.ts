@@ -18,6 +18,8 @@ const envSchema = z.object({
   // are re-minted transparently via refresh-token rotation on the client.
   JWT_ACCESS_EXPIRES_IN: z.string().default('15m'),
   JWT_REFRESH_EXPIRES_IN: z.string().default('90d'),
+  ADMIN_EMAIL: z.string().email('ADMIN_EMAIL must be a valid email address'),
+  ADMIN_PASSWORD: z.string().min(8, 'ADMIN_PASSWORD must be at least 8 characters'),
   AWS_ACCESS_KEY_ID: z.string().min(1, 'AWS_ACCESS_KEY_ID is required'),
   AWS_SECRET_ACCESS_KEY: z.string().min(1, 'AWS_SECRET_ACCESS_KEY is required'),
   AWS_REGION: z.string().default('us-east-005'),
