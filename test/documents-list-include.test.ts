@@ -8,6 +8,7 @@ process.env.JWT_REFRESH_SECRET ??= 'test-refresh-secret-that-is-at-least-32-char
 process.env.OTP_HASH_SECRET ??= 'test-otp-hash-secret-that-is-at-least-32-chars';
 process.env.AWS_ACCESS_KEY_ID ??= 'test-access-key';
 process.env.AWS_SECRET_ACCESS_KEY ??= 'test-secret-key';
+process.env.AWS_S3_BUCKET ??= 'scanpro-test-bucket';
 process.env.SMTP_HOST ??= 'localhost';
 process.env.SMTP_PORT ??= '1025';
 process.env.SMTP_USER ??= 'test@example.com';
@@ -18,6 +19,9 @@ process.env.ADMIN_PASSWORD ??= 'test-admin-password';
 
 const { DocumentsRepository } = await import(
   '../src/modules/documents/repository/documents.repository.js'
+);
+const { ApiResponse, sanitizeJsonBigInts } = await import(
+  '../src/common/response/api-response.js'
 );
 
 test('findUserDocuments includes ordered pages along with folder relation', async () => {
@@ -88,4 +92,47 @@ test('findUserDocuments includes ordered pages along with folder relation', asyn
     folder: { select: { id: true, name: true } },
     pages: { orderBy: { pageOrder: 'asc' } },
   });
+});
+
+test('ApiResponse safely serializes Prisma BigInt fields like DocumentPage.sizeBytes', () => {
+  const createdAt = new Date('2026-11-29T10:00:00.000Z');
+  let statusCode = 0;
+  let serializedJson = '';
+
+  const mockRes = {
+    status(code: number) {
+      statusCode = code;
+      return this;
+    },
+    json(body: unknown) {
+      serializedJson = JSON.stringify(body);
+      return this;
+    },
+  };
+
+  ApiResponse.success(mockRes as never, 'Documents fetched successfully', {
+    documents: [
+      {
+        id: 'doc-1',
+        createdAt,
+        pages: [
+          { id: 'page-1', sizeBytes: 0n },
+          { id: 'page-2', sizeBytes: 245760n },
+        ],
+      },
+    ],
+    oversized: 9007199254740999n,
+  });
+
+  assert.equal(statusCode, 200);
+  const parsed = JSON.parse(serializedJson);
+  assert.equal(parsed.success, true);
+  assert.equal(parsed.data.documents[0].createdAt, '2026-11-29T10:00:00.000Z');
+  assert.equal(parsed.data.documents[0].pages[0].sizeBytes, 0);
+  assert.equal(parsed.data.documents[0].pages[1].sizeBytes, 245760);
+  assert.equal(parsed.data.oversized, '9007199254740999');
+
+  const sanitizedDate = sanitizeJsonBigInts({ d: createdAt, n: 42n });
+  assert.equal(sanitizedDate.d instanceof Date, true);
+  assert.equal(sanitizedDate.n, 42);
 });

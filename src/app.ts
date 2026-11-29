@@ -6,6 +6,7 @@ import { apiRateLimiter } from './middlewares/rate-limit.middleware.js';
 import { errorHandler } from './middlewares/error.middleware.js';
 import { requestLogger } from './middlewares/logger.middleware.js';
 import { NotFoundError } from './common/errors/app-error.js';
+import { jsonBigIntReplacer } from './common/response/api-response.js';
 import { setupSwagger } from './config/swagger.js';
 
 // Route Imports
@@ -23,6 +24,9 @@ export const createApp = (): Express => {
 
   // Trust reverse proxy (Caddy / Cloudflare)
   app.set('trust proxy', 1);
+
+  // Safely serialize Prisma BigInt fields (e.g., DocumentPage.sizeBytes, User.storageQuotaBytes)
+  app.set('json replacer', jsonBigIntReplacer);
 
   // Security Middlewares (CSP disabled to allow Swagger UI scripts/styles)
   app.use(
