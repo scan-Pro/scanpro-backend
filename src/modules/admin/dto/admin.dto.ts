@@ -88,3 +88,35 @@ export interface DashboardMetricsDto {
   serviceHealth: ServiceHealthItemDto[];
   criticalAlerts: CriticalAlertDto[];
 }
+
+export type AdminAccountDeletionStatusDto = 'PENDING_DELETION' | 'PURGING' | 'FAILED';
+
+export interface AdminAccountDeletionJobDto {
+  id: string;
+  userId: string;
+  userEmail: string;
+  status: AdminAccountDeletionStatusDto;
+  requestedAt: string;
+  scheduledPurgeAt: string;
+  retryCount: number;
+  failureReason: string | null;
+  pendingObjectsCount: number;
+}
+
+export type AdminS3DeletionStatusDto = 'QUEUED' | 'RETRYING' | 'FAILED';
+
+export interface AdminS3DeletionJobDto {
+  id: string;
+  s3Key: string;
+  userId: string;
+  sizeBytes: number;
+  status: AdminS3DeletionStatusDto;
+  retryCount: number;
+  lastError: string | null;
+  updatedAt: string;
+}
+
+export interface OrphanCleanupResultDto {
+  queuedOrphans: number;
+  reclaimedMb: number;
+}

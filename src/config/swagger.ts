@@ -1310,6 +1310,55 @@ Production-ready REST API for the **ScanPro Document Scanner** ecosystem.
         },
       },
     },
+    '/admin/operations/account-deletions': {
+      get: {
+        tags: ['Admin'],
+        summary: 'List pending, purging, and failed account deletion jobs',
+        responses: { 200: { description: 'Account deletion jobs fetched successfully' } },
+      },
+    },
+    '/admin/operations/account-deletions/{jobId}/retry': {
+      post: {
+        tags: ['Admin'],
+        summary: 'Requeue a failed or pending account deletion job',
+        parameters: [{ name: 'jobId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+        responses: { 200: { description: 'Account deletion job re-queued' } },
+      },
+    },
+    '/admin/operations/s3-deletions': {
+      get: {
+        tags: ['Admin'],
+        summary: 'List pending, retrying, and failed S3/B2 object deletion jobs (with redacted keys)',
+        responses: { 200: { description: 'S3 pending deletions fetched successfully' } },
+      },
+    },
+    '/admin/operations/s3-deletions/{jobId}/retry': {
+      post: {
+        tags: ['Admin'],
+        summary: 'Requeue a failed S3/B2 deletion job',
+        parameters: [{ name: 'jobId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+        responses: { 200: { description: 'S3 deletion job re-queued' } },
+      },
+    },
+    '/admin/operations/s3-deletions/orphan-cleanup': {
+      post: {
+        tags: ['Admin'],
+        summary: 'Scan B2 bucket and queue unreferenced objects older than 24h for deletion',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['reason'],
+                properties: { reason: { type: 'string', minLength: 3, maxLength: 500 } },
+              },
+            },
+          },
+        },
+        responses: { 200: { description: 'Orphan cleanup sweep queued successfully' } },
+      },
+    },
   },
 };
 

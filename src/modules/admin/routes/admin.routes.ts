@@ -9,6 +9,8 @@ import {
   forceLogoutUserSchema,
   listAuditLogsQuerySchema,
   listUsersQuerySchema,
+  operationJobIdSchema,
+  orphanCleanupSchema,
   overrideUserQuotaSchema,
   updateUserStatusSchema,
 } from '../validation/admin.validation.js';
@@ -56,6 +58,35 @@ router.get(
   requireAdminSession,
   validate(listAuditLogsQuerySchema),
   adminController.listAuditLogs,
+);
+
+router.get(
+  '/operations/account-deletions',
+  requireAdminSession,
+  adminController.listAccountDeletions,
+);
+router.post(
+  '/operations/account-deletions/:jobId/retry',
+  requireAdminSession,
+  validate(operationJobIdSchema),
+  adminController.retryAccountDeletion,
+);
+router.get(
+  '/operations/s3-deletions',
+  requireAdminSession,
+  adminController.listS3Deletions,
+);
+router.post(
+  '/operations/s3-deletions/:jobId/retry',
+  requireAdminSession,
+  validate(operationJobIdSchema),
+  adminController.retryS3Deletion,
+);
+router.post(
+  '/operations/s3-deletions/orphan-cleanup',
+  requireAdminSession,
+  validate(orphanCleanupSchema),
+  adminController.runOrphanCleanup,
 );
 
 export const adminRoutes = router;

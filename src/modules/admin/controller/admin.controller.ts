@@ -3,6 +3,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { ApiResponse } from '../../../common/response/api-response.js';
 import type { AdminActor } from '../dto/admin.dto.js';
 import { AdminAuditService } from '../service/admin-audit.service.js';
+import { AdminOperationsService } from '../service/admin-operations.service.js';
 import { AdminOverviewService } from '../service/admin-overview.service.js';
 import { AdminUsersService } from '../service/admin-users.service.js';
 
@@ -21,6 +22,7 @@ export class AdminController {
   constructor(
     private readonly overviewService: AdminOverviewService = new AdminOverviewService(),
     private readonly usersService: AdminUsersService = new AdminUsersService(),
+    private readonly operationsService: AdminOperationsService = new AdminOperationsService(),
     private readonly auditService: AdminAuditService = new AdminAuditService(),
   ) {}
 
@@ -107,6 +109,63 @@ export class AdminController {
       const limit = typeof rawLimit === 'number' ? rawLimit : undefined;
       const logs = await this.auditService.listAuditLogs({ q, action, role, limit });
       ApiResponse.success(res, 'Audit logs fetched successfully', logs);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  listAccountDeletions = async (_req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const jobs = await this.operationsService.listAccountDeletions();
+      ApiResponse.success(res, 'Account deletion jobs fetched successfully', jobs);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  retryAccountDeletion = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const jobId = String(req.params.jobId);
+      const result = await this.operationsService.retryAccountDeletion(
+        jobId,
+        extractAdminActor(req, res),
+      );
+      ApiResponse.success(res, 'Account deletion job re-queued', result);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  listS3Deletions = async (_req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const jobs = await this.operationsService.listS3Deletions();
+      ApiResponse.success(res, 'S3 pending deletions fetched successfully', jobs);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  retryS3Deletion = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const jobId = String(req.params.jobId);
+      const result = await this.operationsService.retryS3Deletion(
+        jobId,
+        extractAdminActor(req, res),
+      );
+      ApiResponse.success(res, 'S3 deletion job re-queued', result);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  runOrphanCleanup = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const { reason } = req.body as { reason: string };
+      const result = await this.operationsService.runOrphanCleanup(
+        reason,
+        extractAdminActor(req, res),
+      );
+      ApiResponse.success(res, 'Orphan cleanup sweep queued successfully', result);
     } catch (error) {
       next(error);
     }

@@ -21,6 +21,13 @@ export interface StorageSummarySnapshot {
   collectedAt: Date;
 }
 
+export interface StoredBucketObject {
+  bucket: string;
+  key: string;
+  sizeBytes: number;
+  lastModified: Date | null;
+}
+
 const allowedFolders = new Set(['documents', 'pages', 'thumbnails', 'pdfs']);
 const STORAGE_SUMMARY_TTL_MS = 60_000;
 
@@ -155,6 +162,46 @@ export class UploadsService {
     // errors so the durable worker can retry instead of falsely marking success.
     await this.client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
     this.storageCache = null;
+  }
+
+  publicUrlForObjectKey(key: string): string {
+    return this.publicFileUrl(key);
+  }
+
+  invalidateStorageCache(): void {
+    this.storageCache = null;
+  }
+
+  async listBucketObjectsDetailed(maxObjects = 20_000): Promise<StoredBucketObject[]> {
+    const objects: StoredBucketObject[] = [];
+    let continuationToken: string | undefined;
+
+    do {
+      const remaining = maxObjects - objects.length;
+      if (remaining <= 0) break;
+
+      const page = await this.client.send(
+        new ListObjectsV2Command({
+          Bucket: env.AWS_S3_BUCKET,
+          MaxKeys: Math.min(1000, remaining),
+          ContinuationToken: continuationToken,
+        }),
+      );
+
+      for (const obj of page.Contents ?? []) {
+        if (!obj.Key) continue;
+        objects.push({
+          bucket: env.AWS_S3_BUCKET,
+          key: obj.Key,
+          sizeBytes: obj.Size ?? 0,
+          lastModified: obj.LastModified ?? null,
+        });
+      }
+
+      continuationToken = page.IsTruncated ? page.NextContinuationToken : undefined;
+    } while (continuationToken);
+
+    return objects;
   }
 
   async probeStorageHealth(): Promise<{ status: 'HEALTHY' | 'DEGRADED' | 'DOWN'; latencyMs: number }> {

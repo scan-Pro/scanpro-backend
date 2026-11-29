@@ -45,6 +45,18 @@ export const overrideUserQuotaSchema = z.object({
   }),
 });
 
+export const operationJobIdSchema = z.object({
+  params: z.object({
+    jobId: z.string().uuid('Invalid jobId format'),
+  }),
+});
+
+export const orphanCleanupSchema = z.object({
+  body: z.object({
+    reason: reasonSchema,
+  }),
+});
+
 export const listAuditLogsQuerySchema = z.object({
   query: z.object({
     q: z.string().trim().max(120).optional(),
