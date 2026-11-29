@@ -27,11 +27,19 @@ export const createApp = (): Express => {
   app.use(
     helmet({
       contentSecurityPolicy: false,
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
     })
   );
+  const corsOriginSetting = env.CORS_ORIGIN.trim();
+  const allowedOrigins = corsOriginSetting
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
   app.use(
     cors({
-      origin: env.CORS_ORIGIN === '*' ? '*' : env.CORS_ORIGIN.split(','),
+      // Never combine literal '*' with credentials: true (browsers reject it).
+      // Passing true reflects the request Origin when CORS_ORIGIN is '*'.
+      origin: corsOriginSetting === '*' ? true : allowedOrigins,
       credentials: true,
     })
   );

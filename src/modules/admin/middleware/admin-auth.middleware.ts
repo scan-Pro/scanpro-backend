@@ -9,12 +9,13 @@ export const ADMIN_SESSION_COOKIE = 'scaniro_admin_session';
 export const ADMIN_SESSION_COOKIE_PATH = '/api/v1/admin';
 
 export function adminSessionCookieOptions() {
+  const isProd = env.NODE_ENV === 'production';
   return {
     httpOnly: true,
     maxAge: 8 * 60 * 60 * 1000,
     path: ADMIN_SESSION_COOKIE_PATH,
-    sameSite: 'strict' as const,
-    secure: env.NODE_ENV === 'production',
+    sameSite: isProd ? ('none' as const) : ('lax' as const),
+    secure: isProd,
   };
 }
 
