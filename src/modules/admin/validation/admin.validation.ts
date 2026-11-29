@@ -57,6 +57,50 @@ export const orphanCleanupSchema = z.object({
   }),
 });
 
+const semverSchema = z
+  .string()
+  .trim()
+  .regex(/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/, 'Must be a valid semver version (e.g. 1.6.2)');
+
+const httpUrlSchema = z
+  .string()
+  .trim()
+  .url('Must be a valid URL')
+  .max(500)
+  .refine((u) => /^https?:\/\//i.test(u), 'URL must use http or https');
+
+export const saveRemoteConfigSchema = z.object({
+  body: z.object({
+    config: z.object({
+      android: z.object({
+        minSupportedVersion: semverSchema,
+        latestVersion: semverSchema,
+        forceUpdate: z.boolean(),
+        playStoreUrl: httpUrlSchema,
+      }),
+      ios: z.object({
+        minSupportedVersion: semverSchema,
+        latestVersion: semverSchema,
+        forceUpdate: z.boolean(),
+        appStoreUrl: httpUrlSchema,
+      }),
+      maintenance: z.object({
+        enabled: z.boolean(),
+        title: z.string().trim().min(1, 'Maintenance title is required').max(160),
+        message: z.string().trim().min(1, 'Maintenance message is required').max(1000),
+      }),
+      limits: z.object({
+        maxSingleFileSizeMb: z.number().int().min(1).max(500),
+        maxPagesPerDocument: z.number().int().min(1).max(1000),
+        defaultFreeStorageQuotaMb: z.number().int().min(10).max(102400),
+      }),
+      updatedAt: z.string().optional(),
+      updatedBy: z.string().optional(),
+    }),
+    reason: reasonSchema,
+  }),
+});
+
 export const listAuditLogsQuerySchema = z.object({
   query: z.object({
     q: z.string().trim().max(120).optional(),

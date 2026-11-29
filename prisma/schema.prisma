@@ -290,3 +290,25 @@ model AccountDeletionReceipt {
 
   @@map("account_deletion_receipts")
 }
+
+model RemoteAppConfig {
+  id                        String   @id @default("default") @db.VarChar(64)
+  androidMinVersion         String   @default("1.4.0") @map("android_min_version") @db.VarChar(32)
+  androidLatestVersion      String   @default("1.6.2") @map("android_latest_version") @db.VarChar(32)
+  androidForceUpdate        Boolean  @default(false) @map("android_force_update")
+  playStoreUrl              String   @default("https://play.google.com/store/apps/details?id=com.scanpro.app") @map("play_store_url") @db.VarChar(500)
+  iosMinVersion             String   @default("1.4.0") @map("ios_min_version") @db.VarChar(32)
+  iosLatestVersion          String   @default("1.6.2") @map("ios_latest_version") @db.VarChar(32)
+  iosForceUpdate            Boolean  @default(false) @map("ios_force_update")
+  appStoreUrl               String   @default("https://apps.apple.com/app/scanpro-scanner/id6449821045") @map("app_store_url") @db.VarChar(500)
+  maintenanceEnabled        Boolean  @default(false) @map("maintenance_enabled")
+  maintenanceTitle          String   @default("Scheduled Cloud Sync Maintenance") @map("maintenance_title") @db.VarChar(160)
+  maintenanceMessage        String   @default("Encrypted cloud sync is temporarily paused while we upgrade our storage cluster. Local document scanning remains fully available.") @map("maintenance_message") @db.VarChar(1000)
+  maxSingleFileSizeMb       Int      @default(25) @map("max_single_file_size_mb")
+  maxPagesPerDocument       Int      @default(100) @map("max_pages_per_document")
+  defaultFreeStorageQuotaMb Int      @default(500) @map("default_free_storage_quota_mb")
+  updatedBy                 String   @default("system") @map("updated_by") @db.VarChar(191)
+  updatedAt                 DateTime @updatedAt @map("updated_at")
+
+  @@map("remote_app_configs")
+}

@@ -1,8 +1,10 @@
 import type { AdminAuditAction, AdminRole } from '@prisma/client';
 import type { NextFunction, Request, Response } from 'express';
 import { ApiResponse } from '../../../common/response/api-response.js';
+import type { RemoteAppConfigInputDto } from '../dto/admin.dto.js';
 import type { AdminActor } from '../dto/admin.dto.js';
 import { AdminAuditService } from '../service/admin-audit.service.js';
+import { AdminConfigService } from '../service/admin-config.service.js';
 import { AdminOperationsService } from '../service/admin-operations.service.js';
 import { AdminOverviewService } from '../service/admin-overview.service.js';
 import { AdminUsersService } from '../service/admin-users.service.js';
@@ -23,6 +25,7 @@ export class AdminController {
     private readonly overviewService: AdminOverviewService = new AdminOverviewService(),
     private readonly usersService: AdminUsersService = new AdminUsersService(),
     private readonly operationsService: AdminOperationsService = new AdminOperationsService(),
+    private readonly configService: AdminConfigService = new AdminConfigService(),
     private readonly auditService: AdminAuditService = new AdminAuditService(),
   ) {}
 
@@ -166,6 +169,42 @@ export class AdminController {
         extractAdminActor(req, res),
       );
       ApiResponse.success(res, 'Orphan cleanup sweep queued successfully', result);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  getRemoteConfig = async (_req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const config = await this.configService.getConfig();
+      ApiResponse.success(res, 'Remote config fetched successfully', config);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  saveRemoteConfig = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const { config, reason } = req.body as {
+        config: RemoteAppConfigInputDto;
+        reason: string;
+      };
+      const saved = await this.configService.saveConfig(
+        config,
+        reason,
+        extractAdminActor(req, res),
+      );
+      ApiResponse.success(res, 'Remote config updated successfully', saved);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  getPublicAppConfig = async (_req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const config = await this.configService.getPublicConfig();
+      res.setHeader('Cache-Control', 'public, max-age=60');
+      ApiResponse.success(res, 'App configuration fetched successfully', config);
     } catch (error) {
       next(error);
     }

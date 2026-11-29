@@ -22,7 +22,13 @@ try {
     create: { email, passwordHash },
   });
 
-  console.log('Admin account seeded successfully.');
+  await prisma.remoteAppConfig.upsert({
+    where: { id: 'default' },
+    update: {},
+    create: { id: 'default', updatedBy: email },
+  });
+
+  console.log('Admin account and default remote config seeded successfully.');
 } catch (error) {
   console.error('Failed to seed admin account:', error);
   process.exitCode = 1;

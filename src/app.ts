@@ -15,7 +15,7 @@ import { usersRoutes } from './modules/users/routes/users.routes.js';
 import { foldersRoutes } from './modules/folders/routes/folders.routes.js';
 import { documentsRoutes } from './modules/documents/routes/documents.routes.js';
 import { uploadsRoutes } from './modules/uploads/routes/uploads.routes.js';
-import { adminRoutes } from './modules/admin/routes/admin.routes.js';
+import { adminRoutes, appConfigRoutes } from './modules/admin/routes/admin.routes.js';
 
 export const createApp = (): Express => {
   const app = express();
@@ -65,6 +65,7 @@ export const createApp = (): Express => {
   apiV1Router.use('/folders', foldersRoutes);
   apiV1Router.use('/documents', documentsRoutes);
   apiV1Router.use('/uploads', uploadsRoutes);
+  apiV1Router.use('/app', appConfigRoutes);
   apiV1Router.use('/admin', adminRoutes);
 
   app.use('/api/v1', apiV1Router);

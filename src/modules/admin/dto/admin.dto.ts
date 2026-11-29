@@ -120,3 +120,37 @@ export interface OrphanCleanupResultDto {
   queuedOrphans: number;
   reclaimedMb: number;
 }
+
+export interface RemoteAppConfigInputDto {
+  android: {
+    minSupportedVersion: string;
+    latestVersion: string;
+    forceUpdate: boolean;
+    playStoreUrl: string;
+  };
+  ios: {
+    minSupportedVersion: string;
+    latestVersion: string;
+    forceUpdate: boolean;
+    appStoreUrl: string;
+  };
+  maintenance: {
+    enabled: boolean;
+    title: string;
+    message: string;
+  };
+  limits: {
+    maxSingleFileSizeMb: number;
+    maxPagesPerDocument: number;
+    defaultFreeStorageQuotaMb: number;
+  };
+}
+
+export interface RemoteAppConfigDto extends RemoteAppConfigInputDto {
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export interface PublicAppConfigDto extends RemoteAppConfigInputDto {
+  updatedAt: string;
+}

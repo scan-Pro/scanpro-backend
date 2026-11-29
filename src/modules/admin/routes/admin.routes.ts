@@ -12,6 +12,7 @@ import {
   operationJobIdSchema,
   orphanCleanupSchema,
   overrideUserQuotaSchema,
+  saveRemoteConfigSchema,
   updateUserStatusSchema,
 } from '../validation/admin.validation.js';
 
@@ -89,4 +90,16 @@ router.post(
   adminController.runOrphanCleanup,
 );
 
+router.get('/config', requireAdminSession, adminController.getRemoteConfig);
+router.put(
+  '/config',
+  requireAdminSession,
+  validate(saveRemoteConfigSchema),
+  adminController.saveRemoteConfig,
+);
+
+const appConfigRouter = Router();
+appConfigRouter.get('/config', adminController.getPublicAppConfig);
+
 export const adminRoutes = router;
+export const appConfigRoutes = appConfigRouter;

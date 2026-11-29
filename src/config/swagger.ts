@@ -1359,6 +1359,40 @@ Production-ready REST API for the **ScanPro Document Scanner** ecosystem.
         responses: { 200: { description: 'Orphan cleanup sweep queued successfully' } },
       },
     },
+    '/admin/config': {
+      get: {
+        tags: ['Admin'],
+        summary: 'Fetch persistent remote mobile app configuration',
+        responses: { 200: { description: 'Remote config fetched successfully' } },
+      },
+      put: {
+        tags: ['Admin'],
+        summary: 'Update remote mobile app configuration and write audit log entry',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['config', 'reason'],
+                properties: {
+                  config: { type: 'object' },
+                  reason: { type: 'string', minLength: 3, maxLength: 500 },
+                },
+              },
+            },
+          },
+        },
+        responses: { 200: { description: 'Remote config updated successfully' } },
+      },
+    },
+    '/app/config': {
+      get: {
+        tags: ['Health'],
+        summary: 'Public remote app configuration for mobile clients',
+        responses: { 200: { description: 'App configuration fetched successfully' } },
+      },
+    },
   },
 };
 
