@@ -126,6 +126,71 @@ export class DocumentsRepository {
     }
   }
 
+  private async collectOtherDocumentExclusions(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    excludedDocumentIds: string[],
+    resolveObjectUrl: ResolveOwnedObjectUrl,
+  ): Promise<{ excludedRawUrls: Set<string>; excludedTargetKeys: Set<string> }> {
+    const excludedRawUrls = new Set<string>();
+    const excludedTargetKeys = new Set<string>();
+    const docClient = (
+      tx as unknown as {
+        document?: {
+          findMany?: (args: {
+            where: { userId: string; id?: { notIn: string[] } };
+            select: {
+              id: true;
+              thumbnailUrl: true;
+              pdfUrl: true;
+              pages: { select: { imageUrl: true; thumbnailUrl: true } };
+            };
+          }) => Promise<
+            Array<{
+              id?: string;
+              thumbnailUrl?: string | null;
+              pdfUrl?: string | null;
+              pages?: Array<{ imageUrl: string; thumbnailUrl?: string | null }>;
+            }>
+          >;
+        };
+      }
+    ).document;
+
+    if (!docClient || typeof docClient.findMany !== 'function') {
+      return { excludedRawUrls, excludedTargetKeys };
+    }
+
+    const excludedSet = new Set(excludedDocumentIds);
+    const otherDocs = await docClient.findMany({
+      where: {
+        userId,
+        ...(excludedDocumentIds.length > 0 ? { id: { notIn: excludedDocumentIds } } : {}),
+      },
+      select: {
+        id: true,
+        thumbnailUrl: true,
+        pdfUrl: true,
+        pages: { select: { imageUrl: true, thumbnailUrl: true } },
+      },
+    });
+
+    for (const doc of otherDocs) {
+      if (doc.id && excludedSet.has(doc.id)) continue;
+      for (const url of this.collectDocumentHttpUrls(doc)) {
+        excludedRawUrls.add(url);
+        try {
+          const target = resolveObjectUrl(url, userId);
+          excludedTargetKeys.add(`${target.bucket}\u0000${target.key}`);
+        } catch {
+          // Keep raw URL exclusion fallback when an active document holds a legacy/unparsed URL.
+        }
+      }
+    }
+
+    return { excludedRawUrls, excludedTargetKeys };
+  }
+
   private async enqueueReplacedObjectDeletions(
     tx: Prisma.TransactionClient,
     documentId: string,
@@ -147,6 +212,19 @@ export class DocumentsRepository {
       } catch {
         // Keep raw URL exclusion fallback when a retained URL cannot be resolved.
       }
+    }
+
+    const sharedExclusions = await this.collectOtherDocumentExclusions(
+      tx,
+      userId,
+      [documentId],
+      resolveObjectUrl,
+    );
+    for (const url of sharedExclusions.excludedRawUrls) {
+      retainedRawUrls.add(url);
+    }
+    for (const key of sharedExclusions.excludedTargetKeys) {
+      retainedTargetKeys.add(key);
     }
 
     await this.enqueuePendingDeletionsForUrls(
@@ -373,7 +451,20 @@ export class DocumentsRepository {
       });
 
       const urls = this.collectDocumentHttpUrls(document);
-      await this.enqueuePendingDeletionsForUrls(tx, id, userId, urls, resolveObjectUrl);
+      const exclusions = await this.collectOtherDocumentExclusions(
+        tx,
+        userId,
+        [id],
+        resolveObjectUrl,
+      );
+      await this.enqueuePendingDeletionsForUrls(
+        tx,
+        id,
+        userId,
+        urls,
+        resolveObjectUrl,
+        exclusions,
+      );
 
       const deleted = await tx.document.deleteMany({ where: { id, userId } });
       if (deleted.count !== 1) {
@@ -443,6 +534,13 @@ export class DocumentsRepository {
         return { deletedCount: 0 };
       }
 
+      const ids = trashedDocs.map((doc) => doc.id);
+      const exclusions = await this.collectOtherDocumentExclusions(
+        tx,
+        userId,
+        ids,
+        resolveObjectUrl,
+      );
       for (const document of trashedDocs) {
         await tx.documentTombstone.upsert({
           where: { userId_documentId: { userId, documentId: document.id } },
@@ -456,10 +554,10 @@ export class DocumentsRepository {
           userId,
           urls,
           resolveObjectUrl,
+          exclusions,
         );
       }
 
-      const ids = trashedDocs.map((doc) => doc.id);
       const deleted = await tx.document.deleteMany({
         where: { userId, id: { in: ids } },
       });
@@ -503,12 +601,19 @@ export class DocumentsRepository {
         });
 
         const urls = this.collectDocumentHttpUrls(document);
+        const exclusions = await this.collectOtherDocumentExclusions(
+          tx,
+          document.userId,
+          [document.id],
+          resolveObjectUrl,
+        );
         await this.enqueuePendingDeletionsForUrls(
           tx,
           document.id,
           document.userId,
           urls,
           resolveObjectUrl,
+          exclusions,
         );
 
         const result = await tx.document.deleteMany({

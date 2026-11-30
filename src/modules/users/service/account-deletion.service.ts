@@ -232,6 +232,28 @@ export class AccountDeletionService {
         if (!claim.bucket || !claim.objectKey) {
           throw new Error('Cleanup job has no exact bucket/key; operator inventory required');
         }
+        const stillReferenced = await this.isObjectStillReferencedByActiveUser({
+          userId: claim.userId,
+          fileUrl: claim.fileUrl,
+          bucket: claim.bucket,
+          objectKey: claim.objectKey,
+        });
+        if (stillReferenced) {
+          const acknowledged = await this.db.$transaction(async (tx) => {
+            const result = await tx.pendingDeletion.updateMany({
+              where: { id: claim.id, status: 'PROCESSING', claimToken: claim.claimToken },
+              data: {
+                status: 'COMPLETED',
+                claimToken: null,
+                leaseExpiresAt: null,
+                lastError: 'Skipped object deletion: key is still referenced by another document',
+              },
+            });
+            return result.count === 1;
+          });
+          if (acknowledged) succeeded++;
+          continue;
+        }
         await this.uploadsService.deleteObject(claim.bucket, claim.objectKey, claim.userId);
         const acknowledged = await this.db.$transaction(async (tx) => {
           const result = await tx.pendingDeletion.updateMany({
@@ -257,15 +279,96 @@ export class AccountDeletionService {
     return { claimed: claims.length, succeeded, failed, deadLettered };
   }
 
+  private async isObjectStillReferencedByActiveUser(claim: {
+    userId: string;
+    fileUrl?: string;
+    bucket: string;
+    objectKey: string;
+  }): Promise<boolean> {
+    const dbAny = this.db as unknown as {
+      user?: {
+        findUnique?: (args: {
+          where: { id: string };
+          select: { lifecycleStatus: true };
+        }) => Promise<{ lifecycleStatus?: string } | null>;
+      };
+      document?: {
+        findMany?: (args: {
+          where: { userId: string };
+          select: {
+            thumbnailUrl: true;
+            pdfUrl: true;
+            pages: { select: { imageUrl: true; thumbnailUrl: true } };
+          };
+        }) => Promise<
+          Array<{
+            thumbnailUrl?: string | null;
+            pdfUrl?: string | null;
+            pages?: Array<{ imageUrl: string; thumbnailUrl?: string | null }>;
+          }>
+        >;
+      };
+    };
+
+    if (
+      typeof dbAny.user?.findUnique !== 'function' ||
+      typeof dbAny.document?.findMany !== 'function'
+    ) {
+      return false;
+    }
+
+    const user = await dbAny.user.findUnique({
+      where: { id: claim.userId },
+      select: { lifecycleStatus: true },
+    });
+    if (!user || user.lifecycleStatus === 'DELETING') {
+      return false;
+    }
+
+    const docs = await dbAny.document.findMany({
+      where: { userId: claim.userId },
+      select: {
+        thumbnailUrl: true,
+        pdfUrl: true,
+        pages: { select: { imageUrl: true, thumbnailUrl: true } },
+      },
+    });
+
+    const targetKey = `${claim.bucket}\u0000${claim.objectKey}`;
+    for (const doc of docs) {
+      const urls = [
+        doc.thumbnailUrl,
+        doc.pdfUrl,
+        ...(doc.pages ?? []).flatMap((p) => [p.imageUrl, p.thumbnailUrl]),
+      ].filter((value): value is string => typeof value === 'string' && /^https?:\/\//i.test(value));
+
+      for (const url of urls) {
+        if (claim.fileUrl && url === claim.fileUrl) {
+          return true;
+        }
+        try {
+          const resolved = this.uploadsService.resolveOwnedObjectUrl(url, claim.userId);
+          if (`${resolved.bucket}\u0000${resolved.key}` === targetKey) {
+            return true;
+          }
+        } catch {
+          // Ignore URLs that do not resolve cleanly to storage keys.
+        }
+      }
+    }
+
+    return false;
+  }
+
   private async claimPendingDeletions(limit: number): Promise<Array<{
-    id: string; userId: string; bucket: string | null; objectKey: string | null; attempts: number; claimToken: string;
+    id: string; userId: string; fileUrl?: string; bucket: string | null; objectKey: string | null; attempts: number; claimToken: string;
   }>> {
     return this.db.$transaction(async (tx) => {
       const rows = await tx.$queryRaw<Array<{
-        id: string; user_id: string; bucket: string | null; object_key: string | null;
+        id: string; user_id: string; file_url?: string; bucket: string | null; object_key: string | null;
         status: string; attempts: number;
       }>>`
-        SELECT id, user_id, bucket, object_key, status, attempts
+        SELECT id, user_id, file_url, bucket, object_key, status, attempts
         FROM pending_deletions
         WHERE (status = 'PENDING' AND available_at <= NOW(3))
            OR (status = 'PROCESSING' AND lease_expires_at <= NOW(3))
@@ -274,7 +377,7 @@ export class AccountDeletionService {
         FOR UPDATE SKIP LOCKED
       `;
       const claims: Array<{
-        id: string; userId: string; bucket: string | null; objectKey: string | null; attempts: number; claimToken: string;
+        id: string; userId: string; fileUrl?: string; bucket: string | null; objectKey: string | null; attempts: number; claimToken: string;
       }> = [];
       for (const row of rows) {
         const recoveringExpiredLease = row.status === 'PROCESSING';
@@ -304,7 +407,7 @@ export class AccountDeletionService {
         });
         if (result.count === 1) {
           claims.push({
-            id: row.id, userId: row.user_id, bucket: row.bucket,
+            id: row.id, userId: row.user_id, fileUrl: row.file_url, bucket: row.bucket,
             objectKey: row.object_key, attempts, claimToken,
           });
         }
