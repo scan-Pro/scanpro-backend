@@ -25,6 +25,10 @@ const envSchema = z.object({
   AWS_REGION: z.string().default('us-east-005'),
   AWS_ENDPOINT: z.string().optional().default(''),
   AWS_S3_BUCKET: z.string().default('scaniro-app'),
+  ADMIN_UPTIME_FEED_URL: z.preprocess(
+    (value) => value === '' ? undefined : value,
+    z.string().url().refine((url) => url.startsWith('https://'), 'Uptime feed must use HTTPS').optional(),
+  ),
   SMTP_HOST: z.string().min(1, 'SMTP_HOST is required'),
   SMTP_PORT: z
     .string()

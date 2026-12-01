@@ -61,9 +61,9 @@ export interface ServiceHealthItemDto {
   id: string;
   name: 'API Server' | 'Database' | 'AWS S3' | 'Auth Service';
   region: string;
-  status: 'HEALTHY' | 'DEGRADED' | 'DOWN';
-  latencyMs: number;
-  uptimePercent: string;
+  status: 'HEALTHY' | 'DEGRADED' | 'DOWN' | 'UNKNOWN';
+  latencyMs: number | null;
+  uptimePercent: string | null;
 }
 
 export interface CriticalAlertDto {

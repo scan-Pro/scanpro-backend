@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 import { test } from 'node:test';
 import bcrypt from 'bcrypt';
@@ -49,6 +50,7 @@ const { hashRefreshToken, signScaniroToken, verifyScaniroToken } = await import(
   '../src/common/utils/jwt.util.js'
 );
 const { env } = await import('../src/config/env.js');
+const { prisma } = await import('../src/config/database.js');
 
 const actor = {
   id: 'admin-1',
@@ -127,10 +129,13 @@ test('admin Zod schemas validate UUIDs, reasons, status enums, quota bounds, and
 
   assert.equal(
     await runValidate(listUsersQuerySchema, {
-      query: { q: 'alex', status: 'ACTIVE', plan: 'FREE' },
+      query: { q: 'alex', status: 'ACTIVE', plan: 'FREE', page: '2', limit: '8', sortBy: 'lastActiveAt' },
     }),
     undefined,
   );
+  for (const query of [{ page: '0' }, { limit: '101' }, { sortBy: 'email' }, { page: ['1', '2'] }]) {
+    assert.ok((await runValidate(listUsersQuerySchema, { query })) instanceof ValidationError);
+  }
   assert.equal(
     await runValidate(listAuditLogsQuerySchema, {
       query: { action: 'FORCE_LOGOUT', role: 'SUPER_ADMIN', limit: '50' },
@@ -191,6 +196,8 @@ test('AdminOverviewService aggregates KPIs, 30d/6m charts, health probes, and cr
   assert.equal(metrics.monthlyStorage.length, 6);
   assert.equal(metrics.serviceHealth.length, 4);
   assert.equal(metrics.serviceHealth.find((s) => s.name === 'AWS S3')?.latencyMs, 42);
+  assert.equal(metrics.serviceHealth.find((s) => s.name === 'API Server')?.status, 'UNKNOWN');
+  assert.ok(metrics.serviceHealth.every((service) => service.uptimePercent === null));
   assert.equal(metrics.criticalAlerts.length, 2);
   assert.equal(metrics.failedOpsDeltaPct, 0);
   assert.equal(metrics.monthlyStorage[metrics.monthlyStorage.length - 1]?.year, now.getUTCFullYear());
@@ -205,7 +212,10 @@ test('AdminOverviewService tracks multi-day distinct DAU, failedOpsDeltaPct, and
     d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 
   const mockDb = {
-    $queryRaw: async () => [{ '1': 1 }],
+    $queryRaw: async (sql: TemplateStringsArray) =>
+      sql[0].includes('DATE_FORMAT')
+        ? [{ month: now.toISOString().slice(0, 7), bytes: BigInt(10 * 1024 * 1024), objectCount: 1n }]
+        : [{ '1': 1 }],
     user: {
       count: async () => 1,
       findMany: async () => [
@@ -219,11 +229,6 @@ test('AdminOverviewService tracks multi-day distinct DAU, failedOpsDeltaPct, and
         // Two updates on the same day should still count u-1 once for twoDaysAgo
         { userId: 'u-1', createdAt: twoDaysAgo, updatedAt: twoDaysAgo },
         { userId: 'u-1', createdAt: twoDaysAgo, updatedAt: now },
-      ],
-    },
-    documentPage: {
-      findMany: async () => [
-        { sizeBytes: BigInt(10 * 1024 * 1024), createdAt: now }, // ~0.01 GB
       ],
     },
     refreshToken: {
@@ -253,6 +258,50 @@ test('AdminOverviewService tracks multi-day distinct DAU, failedOpsDeltaPct, and
   assert.equal(metrics.failedOpsDeltaPct, 100); // (3+1)=4 vs prev (1+1)=2 -> +100%
   assert.ok(metrics.totalStorageGb > 0); // DB fallback computed ~0.01 GB instead of 0
   assert.equal(metrics.monthlyStorage[5]?.year, now.getUTCFullYear());
+});
+
+test('MySQL: admin users filter and sort before pagination, with matching storage and document totals', {
+  skip: process.env.RUN_MYSQL_INTEGRATION !== '1',
+}, async () => {
+  const marker = randomUUID();
+  const ids = [randomUUID(), randomUUID(), randomUUID()];
+  const createdAt = new Date('2026-01-01T00:00:00Z');
+  await prisma.user.createMany({
+    data: ids.map((id, index) => ({
+      id, email: `${index}-${marker}@example.invalid`, name: `Fixture ${index}`,
+      passwordHash: 'test-fixture', createdAt, updatedAt: createdAt,
+      lifecycleStatus: index === 2 ? 'DELETING' : 'ACTIVE',
+      plan: index === 1 ? 'PRO' : 'FREE',
+      isSuspended: index > 0,
+    })),
+  });
+  try {
+    await prisma.document.create({
+      data: {
+        userId: ids[1], title: 'Fixture document',
+        pages: { create: { pageOrder: 1, sizeBytes: 2048n, imageUrl: 'https://example.invalid/page' } },
+      },
+    });
+    const service = new AdminUsersService(prisma, undefined, async () => ({
+      totalBytes: 4096, objectCount: 1, perUserBytes: new Map([[ids[0], 4096]]),
+      monthlyBytes: new Map(), collectedAt: createdAt,
+    }));
+    const pending = await service.listUsers({ q: marker.toUpperCase(), status: 'PENDING_DELETION', plan: 'FREE' });
+    assert.deepEqual(pending.items.map(({ id }) => id), [ids[2]]);
+    const suspended = await service.listUsers({ q: marker, status: 'SUSPENDED', plan: 'PRO' });
+    assert.deepEqual(suspended.items.map(({ id }) => id), [ids[1]]);
+    const docs = await service.listUsers({ q: marker, sortBy: 'docsCount', limit: 1 });
+    assert.equal(docs.items[0].id, ids[1]);
+    assert.equal(docs.items[0].docsCount, 1);
+    assert.equal(docs.pagination.totalCount, 3);
+    const storage = await service.listUsers({ q: marker, sortBy: 'storageUsedBytes', limit: 1, page: 2 });
+    assert.equal(storage.items[0].id, ids[1]);
+    assert.equal(storage.items[0].storageUsedBytes, 2048);
+    assert.equal((await service.getUser(ids[0])).storageUsedBytes, 4096);
+  } finally {
+    await prisma.user.deleteMany({ where: { id: { in: ids } } });
+    await prisma.$disconnect();
+  }
 });
 
 test('AdminUsersService lists users cleanly and persists mutations with audit logs', async () => {
@@ -297,8 +346,16 @@ test('AdminUsersService lists users cleanly and persists mutations with audit lo
 
   const mockDb = {
     $transaction: async <T>(fn: (tx: any) => Promise<T>): Promise<T> => fn(mockDb),
+    $queryRaw: async (sql: TemplateStringsArray, ...bindings: any[]) => {
+      if (sql[0].includes('COUNT(*)')) return [{ count: 2n }];
+      if (sql.join('').includes(' AS bytes')) return [{ id: usersState[1].id, bytes: 2048n }];
+      assert.ok(bindings[0].values.includes('alice'));
+      assert.deepEqual(bindings.slice(-2), [1, 1]);
+      return [{ id: usersState[0].id }];
+    },
     user: {
-      findMany: async () => usersState,
+      findMany: async ({ where }: { where: { id: { in: string[] } } }) =>
+        usersState.filter((user) => where.id.in.includes(user.id)),
       findUnique: async ({ where }: { where: { id: string } }) =>
         usersState.find((u) => u.id === where.id) ?? null,
       update: async ({
@@ -326,13 +383,14 @@ test('AdminUsersService lists users cleanly and persists mutations with audit lo
       },
     },
     document: {
-      groupBy: async () => [
-        { userId: usersState[0].id, syncStatus: 'SYNCED', _count: { _all: 3 }, _sum: { pageCount: 9 } },
-      ],
+      groupBy: async ({ where }: { where: { userId: { in: string[] } } }) =>
+        where.userId.in.includes(usersState[0].id)
+          ? [{ userId: usersState[0].id, syncStatus: 'SYNCED', _count: { _all: 3 }, _sum: { pageCount: 9 } }]
+          : [],
     },
     refreshToken: {
-      groupBy: async () =>
-        refreshTokens.length > 0
+      groupBy: async ({ where }: { where: { userId: { in: string[] } } }) =>
+        refreshTokens.length > 0 && where.userId.in.includes(usersState[0].id)
           ? [{ userId: usersState[0].id, _count: { _all: refreshTokens.length } }]
           : [],
       count: async ({ where }: { where: { userId: string } }) =>
@@ -342,9 +400,6 @@ test('AdminUsersService lists users cleanly and persists mutations with audit lo
         refreshTokens = refreshTokens.filter((t) => t.userId !== where.userId);
         return { count: before - refreshTokens.length };
       },
-    },
-    documentPage: {
-      findMany: async () => [],
     },
     adminAuditLog: {
       create: async ({ data }: { data: any }) => {
@@ -369,13 +424,15 @@ test('AdminUsersService lists users cleanly and persists mutations with audit lo
     }),
   );
 
-  const list = await service.listUsers({ q: 'alice' });
+  const { items: list, pagination } = await service.listUsers({ q: 'alice', page: 2, limit: 1 });
   assert.equal(list.length, 1);
+  assert.deepEqual(pagination, { page: 2, limit: 1, totalCount: 2, totalPages: 2, hasNextPage: false, hasPrevPage: true });
   assert.equal(list[0].docsCount, 3);
   assert.equal(list[0].pagesCount, 9);
   assert.equal(list[0].storageUsedBytes, 4096);
   assert.equal(list[0].activeSessionsCount, 2);
   assert.equal(list[0].lastPlatform, 'iOS');
+  assert.equal((await service.getUser(usersState[1].id)).storageUsedBytes, 2048);
 
   const oldTokenClaims = verifyScaniroToken(
     signScaniroToken(usersState[0].id, usersState[0].email, 'access', env.JWT_ACCESS_SECRET, '15m', 0),
@@ -479,6 +536,7 @@ test('Phase 2 admin HTTP routes reject unauthenticated callers with 401 ADMIN_SE
     const endpoints: Array<[string, string, unknown?]> = [
       ['GET', '/overview'],
       ['GET', '/users'],
+      ['GET', `/users/${sampleUserId}`],
       ['POST', `/users/${sampleUserId}/force-logout`, { reason: 'Audit check' }],
       ['PATCH', `/users/${sampleUserId}/status`, { status: 'SUSPENDED', reason: 'Audit check' }],
       ['PATCH', `/users/${sampleUserId}/quota`, { storageQuotaBytes: 104857600, reason: 'Audit check' }],

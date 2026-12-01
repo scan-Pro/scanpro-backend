@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { ConflictError, NotFoundError } from '../../../common/errors/app-error.js';
 import { prisma } from '../../../config/database.js';
 import { UploadsService, type StorageSummarySnapshot } from '../../uploads/service/uploads.service.js';
@@ -8,9 +9,17 @@ export interface ListUsersFilter {
   q?: string;
   status?: 'ALL' | AdminUserStatusDto;
   plan?: 'ALL' | 'FREE' | 'PRO';
+  page?: number;
+  limit?: number;
+  sortBy?: 'createdAt' | 'name' | 'plan' | 'docsCount' | 'storageUsedBytes' | 'lastActiveAt';
+  sortOrder?: 'asc' | 'desc';
 }
 
 const BYTES_PER_MB = 1024 * 1024;
+
+const pageBytes = Prisma.sql`SELECT SUM(p.size_bytes)
+  FROM documents d JOIN document_pages p ON p.document_id = d.id
+  WHERE d.user_id = u.id AND p.size_bytes > 0`;
 
 export class AdminUsersService {
   constructor(
@@ -25,11 +34,69 @@ export class AdminUsersService {
     },
   ) {}
 
-  async listUsers(filter: ListUsersFilter = {}): Promise<AdminUserDto[]> {
+  async listUsers(filter: ListUsersFilter = {}) {
+    const { page = 1, limit = 8, sortBy = 'createdAt', sortOrder = 'desc' } = filter;
+    const conditions: Prisma.Sql[] = [];
+    const q = filter.q?.trim().toLowerCase();
+    if (q) {
+      conditions.push(Prisma.sql`(INSTR(LOWER(u.id), ${q}) > 0
+        OR INSTR(LOWER(u.name), ${q}) > 0 OR INSTR(LOWER(u.email), ${q}) > 0)`);
+    }
+    if (filter.plan && filter.plan !== 'ALL') {
+      conditions.push(Prisma.sql`u.plan = ${filter.plan}`);
+    }
+    if (filter.status === 'PENDING_DELETION') {
+      conditions.push(Prisma.sql`u.lifecycle_status = 'DELETING'`);
+    } else if (filter.status === 'ACTIVE' || filter.status === 'SUSPENDED') {
+      conditions.push(Prisma.sql`u.lifecycle_status = 'ACTIVE' AND u.is_suspended = ${filter.status === 'SUSPENDED'}`);
+    }
+    const where = conditions.length ? Prisma.sql`WHERE ${Prisma.join(conditions, ' AND ')}` : Prisma.empty;
+    const storageSnapshot = sortBy === 'storageUsedBytes' ? await this.getStorageSummary() : undefined;
+    const storageOrderCases = Array.from(
+      storageSnapshot?.perUserBytes ?? [],
+      ([id, bytes]) => Prisma.sql`WHEN ${id} THEN ${bytes}`,
+    );
+    const storageFallback = Prisma.sql`COALESCE((${pageBytes}), 0)`;
+    const orderFields = {
+      createdAt: Prisma.sql`u.created_at`,
+      name: Prisma.sql`u.name`,
+      plan: Prisma.sql`CAST(u.plan AS CHAR)`,
+      lastActiveAt: Prisma.sql`COALESCE(u.last_active_at, u.updated_at)`,
+      docsCount: Prisma.sql`(SELECT COUNT(*) FROM documents d WHERE d.user_id = u.id AND d.deleted_at IS NULL)`,
+      storageUsedBytes: storageOrderCases.length
+        ? Prisma.sql`CASE u.id ${Prisma.join(storageOrderCases, ' ')} ELSE ${storageFallback} END`
+        : storageFallback,
+    };
+    const direction = sortOrder === 'asc' ? Prisma.sql`ASC` : Prisma.sql`DESC`;
+    const [rows, counts] = await Promise.all([
+      this.db.$queryRaw<Array<{ id: string }>>`
+        SELECT u.id FROM users u ${where}
+        ORDER BY ${orderFields[sortBy]} ${direction}, u.id ASC
+        LIMIT ${limit} OFFSET ${(page - 1) * limit}
+      `,
+      this.db.$queryRaw<Array<{ count: bigint }>>`SELECT COUNT(*) AS count FROM users u ${where}`,
+    ]);
+    const items = await this.loadUsers(rows.map(({ id }) => id), storageSnapshot);
+    const totalCount = Number(counts[0]?.count ?? 0);
+    const totalPages = Math.ceil(totalCount / limit);
+    return {
+      items,
+      pagination: { page, limit, totalCount, totalPages, hasNextPage: page < totalPages, hasPrevPage: page > 1 },
+    };
+  }
+
+  async getUser(id: string): Promise<AdminUserDto> {
+    const [user] = await this.loadUsers([id]);
+    if (!user) throw new NotFoundError('User not found', 'USER_NOT_FOUND');
+    return user;
+  }
+
+  private async loadUsers(ids: string[], snapshot?: StorageSummarySnapshot | null): Promise<AdminUserDto[]> {
+    if (!ids.length) return [];
     const now = new Date();
-    const [users, docStats, sessionCounts, pageByteStats, storageSnapshot] = await Promise.all([
+    const [users, docStats, sessionCounts, storageSnapshot] = await Promise.all([
       this.db.user.findMany({
-        orderBy: { createdAt: 'desc' },
+        where: { id: { in: ids } },
         select: {
           id: true,
           name: true,
@@ -48,23 +115,16 @@ export class AdminUsersService {
       }),
       this.db.document.groupBy({
         by: ['userId', 'syncStatus'],
-        where: { deletedAt: null },
+        where: { userId: { in: ids }, deletedAt: null },
         _count: { _all: true },
         _sum: { pageCount: true },
       }),
       this.db.refreshToken.groupBy({
         by: ['userId'],
-        where: { expiresAt: { gt: now } },
+        where: { userId: { in: ids }, expiresAt: { gt: now } },
         _count: { _all: true },
       }),
-      this.db.documentPage.findMany({
-        where: { sizeBytes: { gt: 0 } },
-        select: {
-          sizeBytes: true,
-          document: { select: { userId: true } },
-        },
-      }),
-      this.getStorageSummary(),
+      snapshot === undefined ? this.getStorageSummary() : snapshot,
     ]);
 
     const docMap = new Map<
@@ -90,13 +150,13 @@ export class AdminUsersService {
       activeSessionsMap.set(row.userId, row._count._all);
     }
 
-    const dbBytesMap = new Map<string, number>();
-    for (const page of pageByteStats) {
-      const ownerId = page.document.userId;
-      dbBytesMap.set(ownerId, (dbBytesMap.get(ownerId) ?? 0) + Number(page.sizeBytes));
-    }
-
-    const queryText = filter.q?.trim().toLowerCase() ?? '';
+    const missingStorageIds = users.filter(({ id }) => !storageSnapshot?.perUserBytes.has(id)).map(({ id }) => id);
+    const fallbackBytes = missingStorageIds.length
+      ? await this.db.$queryRaw<Array<{ id: string; bytes: bigint | null }>>`
+          SELECT u.id, (${pageBytes}) AS bytes FROM users u WHERE u.id IN (${Prisma.join(missingStorageIds)})
+        `
+      : [];
+    const dbBytesMap = new Map(fallbackBytes.map(({ id, bytes }) => [id, Number(bytes ?? 0)]));
 
     const mapped: AdminUserDto[] = users.map((user) => {
       const docSummary = docMap.get(user.id);
@@ -134,21 +194,10 @@ export class AdminUsersService {
       };
     });
 
-    return mapped.filter((user) => {
-      if (filter.status && filter.status !== 'ALL' && user.status !== filter.status) {
-        return false;
-      }
-      if (filter.plan && filter.plan !== 'ALL' && user.plan !== filter.plan) {
-        return false;
-      }
-      if (queryText) {
-        const matches =
-          user.id.toLowerCase().includes(queryText) ||
-          user.email.toLowerCase().includes(queryText) ||
-          user.name.toLowerCase().includes(queryText);
-        if (!matches) return false;
-      }
-      return true;
+    const byId = new Map(mapped.map((user) => [user.id, user]));
+    return ids.flatMap((id) => {
+      const user = byId.get(id);
+      return user ? [user] : [];
     });
   }
 

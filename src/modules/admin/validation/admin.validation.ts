@@ -10,12 +10,18 @@ const userIdParams = z.object({
   userId: z.string().uuid('Invalid userId format'),
 });
 
+export const getAdminUserSchema = z.object({ params: userIdParams });
+
 export const listUsersQuerySchema = z.object({
   query: z.object({
     q: z.string().trim().max(120).optional(),
     status: z.enum(['ALL', 'ACTIVE', 'SUSPENDED', 'PENDING_DELETION']).optional(),
     plan: z.enum(['ALL', 'FREE', 'PRO']).optional(),
-  }),
+    page: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(1).max(1_000_000)).optional(),
+    limit: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(1).max(100)).optional(),
+    sortBy: z.enum(['createdAt', 'name', 'plan', 'docsCount', 'storageUsedBytes', 'lastActiveAt']).optional(),
+    sortOrder: z.enum(['asc', 'desc']).optional(),
+  }).strict(),
 });
 
 export const forceLogoutUserSchema = z.object({

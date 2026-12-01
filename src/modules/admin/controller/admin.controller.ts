@@ -8,6 +8,7 @@ import { AdminConfigService } from '../service/admin-config.service.js';
 import { AdminOperationsService } from '../service/admin-operations.service.js';
 import { AdminOverviewService } from '../service/admin-overview.service.js';
 import { AdminUsersService } from '../service/admin-users.service.js';
+import { listUsersQuerySchema } from '../validation/admin.validation.js';
 import { UploadsService } from '../../uploads/service/uploads.service.js';
 
 function extractAdminActor(req: Request, res: Response): AdminActor {
@@ -67,11 +68,18 @@ export class AdminController {
 
   listUsers = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const q = req.query.q as string | undefined;
-      const status = req.query.status as 'ALL' | 'ACTIVE' | 'SUSPENDED' | 'PENDING_DELETION' | undefined;
-      const plan = req.query.plan as 'ALL' | 'FREE' | 'PRO' | undefined;
-      const users = await this.usersService.listUsers({ q, status, plan });
+      const { query } = listUsersQuerySchema.parse({ query: req.query });
+      const users = await this.usersService.listUsers(query);
       ApiResponse.success(res, 'Admin users fetched successfully', users);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  getUser = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const user = await this.usersService.getUser(String(req.params.userId));
+      ApiResponse.success(res, 'Admin user fetched successfully', user);
     } catch (error) {
       next(error);
     }

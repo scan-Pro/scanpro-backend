@@ -9,6 +9,7 @@ import { validate } from '../../../middlewares/validation.middleware.js';
 import { adminLoginSchema } from '../validation/admin-auth.validation.js';
 import {
   forceLogoutUserSchema,
+  getAdminUserSchema,
   listAuditLogsQuerySchema,
   listUsersQuerySchema,
   operationJobIdSchema,
@@ -39,6 +40,7 @@ router.get(
   validate(listUsersQuerySchema),
   adminController.listUsers,
 );
+router.get('/users/:userId', requireAdminSession, validate(getAdminUserSchema), adminController.getUser);
 router.post(
   '/users/:userId/force-logout',
   requireAdminSession,

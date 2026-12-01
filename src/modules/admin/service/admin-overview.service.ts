@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { prisma } from '../../../config/database.js';
 import { env } from '../../../config/env.js';
 import { UploadsService, type StorageSummarySnapshot } from '../../uploads/service/uploads.service.js';
@@ -11,6 +12,26 @@ import type {
 
 const BYTES_PER_GB = 1024 * 1024 * 1024;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const uptimeFeedSchema = z.object({
+  measuredAt: z.string().datetime({ offset: true }),
+  uptime30d: z.record(z.number().min(0).max(100)),
+});
+
+async function getUptimeFeed(): Promise<Record<string, number>> {
+  if (!env.ADMIN_UPTIME_FEED_URL) return {};
+  try {
+    const response = await fetch(env.ADMIN_UPTIME_FEED_URL, {
+      signal: AbortSignal.timeout(2000),
+      redirect: 'error',
+    });
+    if (!response.ok) return {};
+    const feed = uptimeFeedSchema.parse(await response.json());
+    const age = Date.now() - Date.parse(feed.measuredAt);
+    return age >= 0 && age <= MS_PER_DAY ? feed.uptime30d : {};
+  } catch {
+    return {};
+  }
+}
 
 function computeDeltaPct(currentPeriod: number, previousPeriod: number): number {
   if (currentPeriod === 0 && previousPeriod === 0) return 0;
@@ -91,6 +112,7 @@ export class AdminOverviewService {
       failedS3Prev30,
       storageProbe,
       storageSnapshot,
+      uptime,
     ] = await Promise.all([
       this.db.user.count(),
       this.db.user.count({ where: { createdAt: { gte: thirtyDaysAgo } } }),
@@ -104,6 +126,13 @@ export class AdminOverviewService {
       }),
       this.db.document.aggregate({ where: { deletedAt: null }, _sum: { pageCount: true } }),
       this.db.user.findMany({
+        where: {
+          OR: [
+            { createdAt: { gte: thirtyDaysAgo } },
+            { lastActiveAt: { gte: thirtyDaysAgo } },
+            { lastActiveAt: null, updatedAt: { gte: thirtyDaysAgo } },
+          ],
+        },
         select: { id: true, createdAt: true, lastActiveAt: true, updatedAt: true },
       }),
       typeof this.db.document?.findMany === 'function'
@@ -155,6 +184,7 @@ export class AdminOverviewService {
       }),
       this.probeStorage(),
       this.getStorageSummary(),
+      getUptimeFeed(),
     ]);
 
     const effectiveStorageSnapshot =
@@ -182,9 +212,9 @@ export class AdminOverviewService {
         id: 'svc-api',
         name: 'API Server',
         region: env.AWS_REGION || 'ap-south-1',
-        status: 'HEALTHY',
-        latencyMs: Math.max(1, dbLatencyMs),
-        uptimePercent: '99.98%',
+        status: 'UNKNOWN',
+        latencyMs: null,
+        uptimePercent: null,
       },
       {
         id: 'svc-db',
@@ -192,7 +222,7 @@ export class AdminOverviewService {
         region: 'MySQL RDS',
         status: dbHealthy,
         latencyMs: dbLatencyMs,
-        uptimePercent: dbHealthy === 'HEALTHY' ? '99.99%' : '98.50%',
+        uptimePercent: null,
       },
       {
         id: 'svc-s3',
@@ -200,15 +230,15 @@ export class AdminOverviewService {
         region: storageRegion,
         status: storageProbe.status,
         latencyMs: storageProbe.latencyMs,
-        uptimePercent: storageProbe.status === 'HEALTHY' ? '99.99%' : '95.00%',
+        uptimePercent: null,
       },
       {
         id: 'svc-auth',
         name: 'Auth Service',
-        region: 'JWT + OTP',
-        status: dbHealthy,
-        latencyMs: dbLatencyMs,
-        uptimePercent: '99.99%',
+        region: 'Admin session',
+        status: 'UNKNOWN',
+        latencyMs: null,
+        uptimePercent: null,
       },
     ];
 
@@ -260,30 +290,30 @@ export class AdminOverviewService {
       failedOpsDeltaPct,
       dailyUsers,
       monthlyStorage,
-      serviceHealth,
+      serviceHealth: serviceHealth.map((service) => ({
+        ...service,
+        uptimePercent: Object.hasOwn(uptime, service.id) ? `${uptime[service.id].toFixed(2)}%` : null,
+      })),
       criticalAlerts,
     };
   }
 
-  private async buildDbFallbackStorageSnapshot(): Promise<StorageSummarySnapshot | null> {
-    if (typeof this.db.documentPage?.findMany !== 'function') {
-      return null;
-    }
-    const pages = await this.db.documentPage.findMany({
-      where: { sizeBytes: { gt: 0 } },
-      select: { sizeBytes: true, createdAt: true },
-    });
+  private async buildDbFallbackStorageSnapshot(): Promise<StorageSummarySnapshot> {
+    const months = await this.db.$queryRaw<Array<{ month: string; bytes: bigint; objectCount: bigint }>>`
+      SELECT DATE_FORMAT(created_at, '%Y-%m') AS month, SUM(size_bytes) AS bytes, COUNT(*) AS objectCount
+      FROM document_pages WHERE size_bytes > 0 GROUP BY DATE_FORMAT(created_at, '%Y-%m')
+    `;
     let totalBytes = 0;
+    let objectCount = 0;
     const monthlyBytes = new Map<string, number>();
-    for (const page of pages) {
-      const bytes = Number(page.sizeBytes);
-      totalBytes += bytes;
-      const monthKey = page.createdAt.toISOString().slice(0, 7);
-      monthlyBytes.set(monthKey, (monthlyBytes.get(monthKey) ?? 0) + bytes);
+    for (const month of months) {
+      totalBytes += Number(month.bytes);
+      objectCount += Number(month.objectCount);
+      monthlyBytes.set(month.month, Number(month.bytes));
     }
     return {
       totalBytes,
-      objectCount: pages.length,
+      objectCount,
       perUserBytes: new Map(),
       monthlyBytes,
       collectedAt: new Date(),
