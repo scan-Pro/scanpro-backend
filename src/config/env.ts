@@ -29,6 +29,11 @@ const envSchema = z.object({
     (value) => value === '' ? undefined : value,
     z.string().url().refine((url) => url.startsWith('https://'), 'Uptime feed must use HTTPS').optional(),
   ),
+  ADMIN_UPTIMEROBOT_API_KEY: z.string().trim().optional(),
+  ADMIN_UPTIMEROBOT_MONITOR_ID: z.preprocess(
+    (value) => value === '' ? undefined : value,
+    z.string().regex(/^\d+$/).optional(),
+  ),
   SMTP_HOST: z.string().min(1, 'SMTP_HOST is required'),
   SMTP_PORT: z
     .string()

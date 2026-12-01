@@ -16,6 +16,47 @@ const uptimeFeedSchema = z.object({
   measuredAt: z.string().datetime({ offset: true }),
   uptime30d: z.record(z.number().min(0).max(100)),
 });
+const uptimeRatioSchema = z.string().regex(/^\d+(\.\d+)?$/).transform(Number)
+  .pipe(z.number().min(0).max(100)).optional();
+const uptimeRobotSchema = z.object({
+  stat: z.literal('ok'),
+  monitors: z.array(z.object({
+    id: z.number(),
+    custom_uptime_ratio: uptimeRatioSchema,
+    custom_uptime_ratios: uptimeRatioSchema,
+  })),
+});
+
+let apiUptimeCache: { expiresAt: number; value?: number } | undefined;
+
+async function getApiUptime(): Promise<number | undefined> {
+  const { ADMIN_UPTIMEROBOT_API_KEY: apiKey, ADMIN_UPTIMEROBOT_MONITOR_ID: monitorId } = env;
+  if (!apiKey || !monitorId) return undefined;
+  if (apiUptimeCache && Date.now() < apiUptimeCache.expiresAt) return apiUptimeCache.value;
+  let value: number | undefined;
+  try {
+    const response = await fetch('https://api.uptimerobot.com/v2/getMonitors', {
+      method: 'POST',
+      body: new URLSearchParams({
+        api_key: apiKey,
+        format: 'json',
+        monitors: monitorId,
+        custom_uptime_ratios: '30',
+      }),
+      signal: AbortSignal.timeout(2500),
+      redirect: 'error',
+    });
+    if (response.ok) {
+      const result = uptimeRobotSchema.parse(await response.json());
+      const monitor = result.monitors.find(({ id }) => String(id) === monitorId);
+      value = monitor?.custom_uptime_ratio ?? monitor?.custom_uptime_ratios;
+    }
+  } catch {
+    // The dashboard can still load its live probes if the monitor data is unavailable.
+  }
+  apiUptimeCache = { value, expiresAt: Date.now() + (value === undefined ? 60_000 : 300_000) };
+  return value;
+}
 
 async function getUptimeFeed(): Promise<Record<string, number>> {
   if (!env.ADMIN_UPTIME_FEED_URL) return {};
@@ -113,6 +154,7 @@ export class AdminOverviewService {
       storageProbe,
       storageSnapshot,
       uptime,
+      apiUptime,
     ] = await Promise.all([
       this.db.user.count(),
       this.db.user.count({ where: { createdAt: { gte: thirtyDaysAgo } } }),
@@ -185,6 +227,7 @@ export class AdminOverviewService {
       this.probeStorage(),
       this.getStorageSummary(),
       getUptimeFeed(),
+      getApiUptime(),
     ]);
 
     const effectiveStorageSnapshot =
@@ -292,7 +335,9 @@ export class AdminOverviewService {
       monthlyStorage,
       serviceHealth: serviceHealth.map((service) => ({
         ...service,
-        uptimePercent: Object.hasOwn(uptime, service.id) ? `${uptime[service.id].toFixed(2)}%` : null,
+        uptimePercent: service.id === 'svc-api' && apiUptime !== undefined
+          ? `${apiUptime.toFixed(2)}%`
+          : Object.hasOwn(uptime, service.id) ? `${uptime[service.id].toFixed(2)}%` : null,
       })),
       criticalAlerts,
     };

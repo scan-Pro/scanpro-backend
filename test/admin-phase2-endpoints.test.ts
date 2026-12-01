@@ -6,6 +6,9 @@ import bcrypt from 'bcrypt';
 import type { NextFunction, Request, Response } from 'express';
 
 process.env.NODE_ENV = 'test';
+process.env.ADMIN_UPTIME_FEED_URL = '';
+process.env.ADMIN_UPTIMEROBOT_API_KEY = '';
+process.env.ADMIN_UPTIMEROBOT_MONITOR_ID = '';
 process.env.DATABASE_URL ??= 'mysql://test:test@127.0.0.1:3306/scaniro_test';
 process.env.JWT_ACCESS_SECRET ??= 'test-access-secret-that-is-at-least-32-chars';
 process.env.JWT_REFRESH_SECRET ??= 'test-refresh-secret-that-is-at-least-32-chars';
@@ -203,7 +206,20 @@ test('AdminOverviewService aggregates KPIs, 30d/6m charts, health probes, and cr
   assert.equal(metrics.monthlyStorage[metrics.monthlyStorage.length - 1]?.year, now.getUTCFullYear());
 });
 
-test('AdminOverviewService tracks multi-day distinct DAU, failedOpsDeltaPct, and DB storage fallback', async () => {
+test('AdminOverviewService tracks distinct DAU, DB storage fallback, and UptimeRobot API uptime', async (t) => {
+  env.ADMIN_UPTIMEROBOT_API_KEY = 'fixture-key';
+  env.ADMIN_UPTIMEROBOT_MONITOR_ID = '123';
+  t.after(() => {
+    env.ADMIN_UPTIMEROBOT_API_KEY = '';
+    env.ADMIN_UPTIMEROBOT_MONITOR_ID = undefined;
+  });
+  let requestedMonitor: string | null = null;
+  t.mock.method(globalThis, 'fetch', async (_url: string, options: RequestInit) => {
+    const body = options.body as URLSearchParams;
+    requestedMonitor = body.get('monitors');
+    assert.equal(body.get('custom_uptime_ratios'), '30');
+    return Response.json({ stat: 'ok', monitors: [{ id: 123, custom_uptime_ratio: '99.876' }] });
+  });
   const now = new Date();
   const twoDaysAgo = new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000);
   const fourDaysAgo = new Date(now.getTime() - 4 * 24 * 60 * 60 * 1000);
@@ -250,6 +266,9 @@ test('AdminOverviewService tracks multi-day distinct DAU, failedOpsDeltaPct, and
   );
 
   const metrics = await service.getOverview();
+  assert.equal(requestedMonitor, '123');
+  assert.equal(metrics.serviceHealth.find(({ id }) => id === 'svc-api')?.uptimePercent, '99.88%');
+  assert.equal(metrics.serviceHealth.find(({ id }) => id === 'svc-db')?.uptimePercent, null);
   const byDate = new Map(metrics.dailyUsers.map((p) => [p.date, p]));
   assert.equal(byDate.get(fmt(fourDaysAgo))?.dau, 1);
   assert.equal(byDate.get(fmt(twoDaysAgo))?.dau, 1);
