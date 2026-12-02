@@ -284,7 +284,10 @@ export class DocumentsRepository {
                 ? { thumbnailUrl: data.thumbnailUrl }
                 : {}),
               ...(data.pdfUrl !== undefined ? { pdfUrl: data.pdfUrl } : {}),
-              pageCount: data.pages ? data.pages.length : (data.pageCount || 1),
+              pageCount:
+                data.pages && data.pages.length > 0
+                  ? data.pages.length
+                  : (data.pageCount || 1),
               isFavorite: data.isFavorite ?? false,
               ...(data.deletedAt !== undefined
                 ? { deletedAt: data.deletedAt ? new Date(data.deletedAt) : null }
@@ -317,7 +320,10 @@ export class DocumentsRepository {
           folderId: data.folderId || null,
           thumbnailUrl: data.thumbnailUrl || null,
           pdfUrl: data.pdfUrl || null,
-          pageCount: data.pages ? data.pages.length : (data.pageCount || 1),
+          pageCount:
+            data.pages && data.pages.length > 0
+              ? data.pages.length
+              : (data.pageCount || 1),
           isFavorite: data.isFavorite ?? false,
           ...(data.deletedAt ? { deletedAt: new Date(data.deletedAt) } : {}),
           ...(data.createdAt ? { createdAt: new Date(data.createdAt) } : {}),
