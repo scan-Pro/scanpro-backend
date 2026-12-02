@@ -280,8 +280,10 @@ export class DocumentsRepository {
             data: {
               title: data.title,
               folderId: data.folderId || null,
-              thumbnailUrl: data.thumbnailUrl || null,
-              pdfUrl: data.pdfUrl || null,
+              ...(data.thumbnailUrl !== undefined
+                ? { thumbnailUrl: data.thumbnailUrl }
+                : {}),
+              ...(data.pdfUrl !== undefined ? { pdfUrl: data.pdfUrl } : {}),
               pageCount: data.pages ? data.pages.length : (data.pageCount || 1),
               isFavorite: data.isFavorite ?? false,
               ...(data.deletedAt !== undefined

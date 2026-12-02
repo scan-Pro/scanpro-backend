@@ -246,6 +246,34 @@ function createFakeTransactionalDb(userId: string) {
   return { db, documents, pages, uploadGrants, pendingDeletions };
 }
 
+test('createDocument upsert preserves optional cloud assets omitted from the payload', async () => {
+  const userId = 'user-optional-assets';
+  const docId = 'doc-optional-assets';
+  const { db, pendingDeletions } = createFakeTransactionalDb(userId);
+  const repository = new DocumentsRepository(
+    db as unknown as ConstructorParameters<typeof DocumentsRepository>[0],
+  );
+  const thumbnailUrl = storageUrl(userId, 'thumbnails', 'cover.jpg');
+  const pdfUrl = storageUrl(userId, 'pdfs', 'document.pdf');
+  const pageUrl = storageUrl(userId, 'pages', 'page.jpg');
+  const pages = [{ id: 'page-1', pageOrder: 0, imageUrl: pageUrl }];
+
+  await repository.createDocument(
+    userId,
+    { id: docId, title: 'Document', thumbnailUrl, pdfUrl, pages },
+    testResolveObjectUrl,
+  );
+  const updated = await repository.createDocument(
+    userId,
+    { id: docId, title: 'Document updated', pages },
+    testResolveObjectUrl,
+  );
+
+  assert.equal(updated.thumbnailUrl, thumbnailUrl);
+  assert.equal(updated.pdfUrl, pdfUrl);
+  assert.equal(pendingDeletions.length, 0);
+});
+
 test('createDocument upsert enqueues replaced PDF, cover thumbnail, and deleted page objects while sparing retained shared URLs', async () => {
   const userId = 'user-1';
   const docId = 'doc-1';
