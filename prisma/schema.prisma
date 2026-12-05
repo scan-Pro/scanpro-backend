@@ -47,6 +47,11 @@ enum EmailOtpPurpose {
   PASSWORD_RESET
 }
 
+enum AuthProvider {
+  EMAIL
+  GOOGLE
+}
+
 enum AdminRole {
   SUPER_ADMIN
   OPS
@@ -112,7 +117,9 @@ model AdminAuditLog {
 model User {
   id                String              @id @default(uuid())
   email             String              @unique
-  passwordHash      String              @map("password_hash")
+  passwordHash      String?             @map("password_hash")
+  googleId          String?             @unique @map("google_id") @db.VarChar(191)
+  authProvider      AuthProvider        @default(EMAIL) @map("auth_provider")
   name              String
   emailVerified     Boolean             @default(true) @map("email_verified")
   lifecycleStatus   UserLifecycleStatus @default(ACTIVE) @map("lifecycle_status")

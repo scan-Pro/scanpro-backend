@@ -61,6 +61,12 @@ export class UsersService {
     if (!user) {
       throw new NotFoundError('User not found or account is being deleted', 'USER_NOT_ACTIVE');
     }
+    if (!user.passwordHash) {
+      throw new BadRequestError(
+        'Password sign-in is not enabled for this Google account',
+        'PASSWORD_NOT_SET',
+      );
+    }
     const isValidPassword = await bcrypt.compare(dto.currentPassword, user.passwordHash);
     if (!isValidPassword) {
       throw new UnauthorizedError('Current password does not match', 'INVALID_CURRENT_PASSWORD');

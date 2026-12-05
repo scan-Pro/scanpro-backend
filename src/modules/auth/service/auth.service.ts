@@ -2,11 +2,12 @@ import bcrypt from 'bcrypt';
 import { createHmac, randomInt } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import ms from 'ms';
-import { EmailOtpPurpose } from '@prisma/client';
+import { AuthProvider, EmailOtpPurpose } from '@prisma/client';
 import { AuthRepository } from '../repository/auth.repository.js';
 import {
   EmailPurposeDto,
   ForgotPasswordDto,
+  GoogleLoginDto,
   LoginDto,
   OtpDto,
   OtpPurpose,
@@ -22,6 +23,10 @@ import {
 } from '../../../common/errors/app-error.js';
 import { env } from '../../../config/env.js';
 import { OtpEmailSender, SmtpEmailService } from './email.service.js';
+import {
+  FirebaseTokenVerifierService,
+  VerifiedGoogleIdentity,
+} from './firebase-token-verifier.service.js';
 import {
   hashRefreshToken,
   signScaniroToken,
@@ -48,7 +53,9 @@ interface AuthUser {
   id: string;
   name: string;
   email: string;
-  passwordHash: string;
+  passwordHash: string | null;
+  googleId?: string | null;
+  authProvider?: AuthProvider;
   createdAt: Date;
   emailVerified?: boolean;
   lifecycleStatus?: 'ACTIVE' | 'DELETING';
@@ -66,12 +73,26 @@ interface StoredRefreshSession {
 
 export interface AuthRepositoryPort {
   findUserByEmail(email: string): Promise<AuthUser | null>;
+  findUserByGoogleId?(googleId: string): Promise<AuthUser | null>;
   createUser(data: {
     name: string;
     email: string;
     passwordHash: string;
     emailVerified?: boolean;
   }): Promise<AuthUser>;
+  createGoogleUser?(data: {
+    name: string;
+    email: string;
+    googleId: string;
+  }): Promise<AuthUser>;
+  linkGoogleAccount?(
+    userId: string,
+    data: {
+      googleId: string;
+      name: string;
+      replaceUnverifiedAccount?: boolean;
+    },
+  ): Promise<AuthUser>;
   saveOtp(
     email: string,
     purpose: EmailOtpPurpose,
@@ -110,10 +131,15 @@ export interface AuthRepositoryPort {
   deleteAllUserRefreshTokens(userId: string): Promise<void>;
 }
 
+export interface GoogleIdTokenVerifier {
+  verifyGoogleIdToken(idToken: string): Promise<VerifiedGoogleIdentity>;
+}
+
 export class AuthService {
   constructor(
     private readonly authRepository: AuthRepositoryPort = new AuthRepository(),
     private readonly emailSender: OtpEmailSender = new SmtpEmailService(),
+    private readonly firebaseTokenVerifier: GoogleIdTokenVerifier = new FirebaseTokenVerifierService(),
   ) {}
 
   async register(dto: RegisterDto): Promise<{ email: string }> {
@@ -190,6 +216,13 @@ export class AuthService {
       throw new UnauthorizedError('Invalid email or password', 'INVALID_CREDENTIALS');
     }
 
+    if (!user.passwordHash) {
+      throw new UnauthorizedError(
+        'This account uses Google sign-in. Please continue with Google.',
+        'GOOGLE_SIGN_IN_REQUIRED',
+      );
+    }
+
     const isValidPassword = await bcrypt.compare(dto.password, user.passwordHash);
     if (!isValidPassword) {
       throw new UnauthorizedError('Invalid email or password', 'INVALID_CREDENTIALS');
@@ -203,6 +236,59 @@ export class AuthService {
       throw new ForbiddenError('Your account has been suspended', 'ACCOUNT_SUSPENDED');
     }
 
+    return this.issueAuthResult(user);
+  }
+
+  async loginWithGoogle(dto: GoogleLoginDto): Promise<AuthResult> {
+    if (
+      !this.authRepository.findUserByGoogleId ||
+      !this.authRepository.createGoogleUser ||
+      !this.authRepository.linkGoogleAccount
+    ) {
+      throw new Error('AuthRepository does not support Google authentication');
+    }
+
+    const identity = await this.firebaseTokenVerifier.verifyGoogleIdToken(dto.idToken);
+    let user = await this.authRepository.findUserByGoogleId(identity.googleId);
+
+    if (!user) {
+      const existingByEmail = await this.authRepository.findUserByEmail(identity.email);
+      if (existingByEmail) {
+        if (existingByEmail.lifecycleStatus && existingByEmail.lifecycleStatus !== 'ACTIVE') {
+          throw new UnauthorizedError('Account is no longer active', 'INVALID_CREDENTIALS');
+        }
+        if (existingByEmail.isSuspended) {
+          throw new ForbiddenError('Your account has been suspended', 'ACCOUNT_SUSPENDED');
+        }
+        if (existingByEmail.googleId && existingByEmail.googleId !== identity.googleId) {
+          throw new ConflictError(
+            'This email is already linked to a different Google account',
+            'GOOGLE_ACCOUNT_MISMATCH',
+          );
+        }
+
+        user = await this.authRepository.linkGoogleAccount(existingByEmail.id, {
+          googleId: identity.googleId,
+          name: identity.name,
+          replaceUnverifiedAccount: existingByEmail.emailVerified === false,
+        });
+      } else {
+        user = await this.createGoogleUserHandlingRace(identity);
+      }
+    }
+
+    if (user.lifecycleStatus && user.lifecycleStatus !== 'ACTIVE') {
+      throw new UnauthorizedError('Account is no longer active', 'INVALID_CREDENTIALS');
+    }
+
+    if (user.isSuspended) {
+      throw new ForbiddenError('Your account has been suspended', 'ACCOUNT_SUSPENDED');
+    }
+
+    return this.issueAuthResult(user);
+  }
+
+  private async issueAuthResult(user: AuthUser): Promise<AuthResult> {
     const tokens = await this.generateTokens(
       user.id,
       user.email,
@@ -218,6 +304,33 @@ export class AuthService {
       },
       tokens,
     };
+  }
+
+  private async createGoogleUserHandlingRace(identity: VerifiedGoogleIdentity): Promise<AuthUser> {
+    try {
+      return await this.authRepository.createGoogleUser!({
+        name: identity.name,
+        email: identity.email,
+        googleId: identity.googleId,
+      });
+    } catch (error) {
+      const code = (error as { code?: string } | null)?.code;
+      if (code === 'P2002') {
+        const raced =
+          (await this.authRepository.findUserByGoogleId!(identity.googleId)) ??
+          (await this.authRepository.findUserByEmail(identity.email));
+        if (raced) {
+          if (raced.googleId && raced.googleId !== identity.googleId) {
+            throw new ConflictError(
+              'This email is already linked to a different Google account',
+              'GOOGLE_ACCOUNT_MISMATCH',
+            );
+          }
+          return raced;
+        }
+      }
+      throw error;
+    }
   }
 
   async refreshTokens(dto: RefreshTokenDto): Promise<AuthTokens> {

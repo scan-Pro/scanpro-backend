@@ -59,6 +59,15 @@ export class AuthController {
     }
   };
 
+  loginWithGoogle = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const result = await this.authService.loginWithGoogle(req.body);
+      ApiResponse.success(res, 'Google login successful', result);
+    } catch (error) {
+      next(error);
+    }
+  };
+
   refresh = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const tokens = await this.authService.refreshTokens(req.body);

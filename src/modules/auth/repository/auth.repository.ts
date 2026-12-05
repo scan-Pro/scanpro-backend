@@ -1,6 +1,6 @@
 import { timingSafeEqual } from 'node:crypto';
 import { prisma } from '../../../config/database.js';
-import { EmailOtpPurpose, User, RefreshToken } from '@prisma/client';
+import { AuthProvider, EmailOtpPurpose, User, RefreshToken } from '@prisma/client';
 import { NotFoundError, UnauthorizedError } from '../../../common/errors/app-error.js';
 import { assertUserActive } from '../../../common/utils/account-lifecycle.util.js';
 
@@ -8,6 +8,12 @@ export class AuthRepository {
   async findUserByEmail(email: string): Promise<User | null> {
     return prisma.user.findUnique({
       where: { email: email.toLowerCase() },
+    });
+  }
+
+  async findUserByGoogleId(googleId: string): Promise<User | null> {
+    return prisma.user.findUnique({
+      where: { googleId },
     });
   }
 
@@ -30,6 +36,49 @@ export class AuthRepository {
         passwordHash: data.passwordHash,
         emailVerified: data.emailVerified ?? true,
       },
+    });
+  }
+
+  async createGoogleUser(data: {
+    name: string;
+    email: string;
+    googleId: string;
+  }): Promise<User> {
+    return prisma.user.create({
+      data: {
+        name: data.name,
+        email: data.email.toLowerCase(),
+        googleId: data.googleId,
+        passwordHash: null,
+        authProvider: AuthProvider.GOOGLE,
+        emailVerified: true,
+      },
+    });
+  }
+
+  async linkGoogleAccount(
+    userId: string,
+    data: {
+      googleId: string;
+      name: string;
+      replaceUnverifiedAccount?: boolean;
+    },
+  ): Promise<User> {
+    return prisma.user.update({
+      where: { id: userId },
+      data: data.replaceUnverifiedAccount
+        ? {
+            googleId: data.googleId,
+            name: data.name,
+            passwordHash: null,
+            authProvider: AuthProvider.GOOGLE,
+            emailVerified: true,
+            tokenVersion: { increment: 1 },
+          }
+        : {
+            googleId: data.googleId,
+            emailVerified: true,
+          },
     });
   }
 

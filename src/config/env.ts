@@ -14,6 +14,7 @@ const envSchema = z.object({
   OTP_HASH_SECRET: z.string().min(32, 'OTP_HASH_SECRET is required and must be at least 32 characters'),
   JWT_ISSUER: z.string().min(1).default('scaniro-api'),
   JWT_AUDIENCE: z.string().min(1).default('scaniro-client'),
+  FIREBASE_PROJECT_ID: z.string().min(1).default('docscano-app-2026'),
   // Kept short since access tokens are stateless (no revocation list) and
   // are re-minted transparently via refresh-token rotation on the client.
   JWT_ACCESS_EXPIRES_IN: z.string().default('15m'),

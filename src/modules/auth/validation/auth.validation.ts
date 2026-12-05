@@ -15,6 +15,15 @@ export const loginSchema = z.object({
   }),
 });
 
+export const googleLoginSchema = z.object({
+  body: z.object({
+    idToken: z
+      .string({ required_error: 'Firebase ID token is required' })
+      .trim()
+      .min(1, 'Firebase ID token is required'),
+  }),
+});
+
 export const refreshTokenSchema = z.object({
   body: z.object({
     refreshToken: z.string({ required_error: 'Refresh token is required' }).min(1, 'Refresh token cannot be empty'),

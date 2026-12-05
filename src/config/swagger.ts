@@ -206,6 +206,17 @@ Production-ready REST API for the **ScanPro Document Scanner** ecosystem.
           password: { type: 'string', example: 'SuperSecret123!' },
         },
       },
+      GoogleLoginDto: {
+        type: 'object',
+        required: ['idToken'],
+        properties: {
+          idToken: {
+            type: 'string',
+            description: 'Firebase Authentication ID token obtained after Google Sign-In',
+            example: 'eyJhbGciOiJSUzI1NiIsImtpZCI6Ij...',
+          },
+        },
+      },
       RefreshTokenDto: {
         type: 'object',
         required: ['refreshToken'],
@@ -501,6 +512,38 @@ Production-ready REST API for the **ScanPro Document Scanner** ecosystem.
             },
           },
           401: { description: 'Invalid credentials', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
+        },
+      },
+    },
+    '/auth/google': {
+      post: {
+        tags: ['Auth'],
+        summary: 'Sign in or register using a Firebase Google ID token',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/GoogleLoginDto' },
+            },
+          },
+        },
+        responses: {
+          200: {
+            description: 'Google login successful',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    success: { type: 'boolean', example: true },
+                    message: { type: 'string', example: 'Google login successful' },
+                    data: { $ref: '#/components/schemas/AuthResponseData' },
+                  },
+                },
+              },
+            },
+          },
+          401: { description: 'Invalid, expired, or unverified Google token', content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } } },
         },
       },
     },
